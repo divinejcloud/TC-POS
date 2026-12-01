@@ -1784,12 +1784,12 @@ async function syncCloudMenuUom(itemId, uom) {
 function resolveMenuUom(m) {
   if (!m) return 'Pcs';
   const id = String(m.MenuItemID || m.ItemID || '');
-  const dbVal = m.UOM || m.UnitOfMeasure || m.uom || '';
-  if (dbVal) return (String(dbVal).toLowerCase() === 'kg') ? 'Kg' : 'Pcs';
   const cloudMap = getCloudMenuUomsMap();
   if (id && cloudMap[id]) return (String(cloudMap[id]).toLowerCase() === 'kg') ? 'Kg' : 'Pcs';
   const localMap = getLocalMenuUomsMap();
   if (id && localMap[id]) return (String(localMap[id]).toLowerCase() === 'kg') ? 'Kg' : 'Pcs';
+  const dbVal = m.UOM || m.UnitOfMeasure || m.uom || '';
+  if (dbVal) return (String(dbVal).toLowerCase() === 'kg') ? 'Kg' : 'Pcs';
   return 'Pcs';
 }
 
@@ -2755,6 +2755,11 @@ async function callServer(fnName, ...args) {
 
       setLocalMenuUom(itemId, uomVal);
       await syncCloudMenuUom(itemId, uomVal);
+      if (state.menuById && state.menuById[itemId]) {
+        state.menuById[itemId].UOM = uomVal;
+      }
+      const existingItem = (state.menu || []).find(x => String(x.MenuItemID || x.ItemID) === String(itemId));
+      if (existingItem) existingItem.UOM = uomVal;
 
       if (isNew && (state.branches || []).length > 0) {
         const branchRows = state.branches.map(br => ({
@@ -5816,137 +5821,260 @@ async function submitPayment() {
 }
 
 /* ============================================================
-   KITCHEN DISPLAY SYSTEM (KDS)
+   KITCHEN DISPLAY SYSTEM (KDS), COUNTDOWNS & TRANSITIONS
    ============================================================ */
-function renderKitchenDisplay() {
-  const kdsOrders = state.orders.filter(o => KDS_STATUSES.includes(o.OrderStatus));
-  $('kdsPendingCount').textContent = kdsOrders.length;
-  const grid = $('kdsGrid');
-
-  const focusedEl = document.activeElement;
-  let focusedOrderId = null, selStart = null, selEnd = null;
-  if (focusedEl && focusedEl.id && focusedEl.id.startsWith('prepMin_')) {
-    focusedOrderId = focusedEl.id.replace('prepMin_', '');
-    try { selStart = focusedEl.selectionStart; selEnd = focusedEl.selectionEnd; } catch (e) {}
-  }
-
-  setHtml(grid, kdsOrders.length ? kdsOrders.map(o => {
-    const isConf = o.OrderStatus === 'CONFIRMED_BY_COUNTER';
-    const isAcc = o.OrderStatus === 'ACCEPTED_BY_KITCHEN';
-    const isPrep = o.OrderStatus === 'PREPARING';
-    const mins = state.prepInputs[o.OrderID] !== undefined ? state.prepInputs[o.OrderID] : (o.EstimatedPreparationMinutes || 15);
-    const itemsList = (o.items || []).map(i => `<li>${formatOrderItemQtyLabel(i)} <strong>${escapeHtml(i.ItemNameSnapshot)}</strong></li>`).join('');
-    return `<div class="col-md-6 col-lg-4">
-      <div class="card card-pos kds-card ${escapeHtml(o.OrderStatus)} p-3 h-100 d-flex flex-column">
-        <div class="d-flex justify-content-between align-items-center mb-1">
-          <h5 class="fw-bold mb-0">${escapeHtml(o.OrderNumber)}</h5>
-          <span class="badge bg-dark">${escapeHtml(o.TableNumber || 'Takeout')}</span>
-        </div>
-        <div class="d-flex justify-content-between align-items-center mb-2">
-          <small class="text-muted">${new Date(o.CreatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</small>
-          <span class="badge bg-${isConf ? 'warning text-dark' : (isAcc ? 'info text-dark' : 'primary')}">${escapeHtml(o.OrderStatus.replace(/_/g, ' '))}</span>
-        </div>
-        <ul class="mb-3 flex-grow-1">${itemsList}</ul>
-        ${isConf ? `<div class="d-flex gap-2">
-          <button class="btn btn-info text-white flex-grow-1 fw-bold" onclick="transition('${escapeHtml(o.OrderID)}', 'ACCEPT_KITCHEN')">Accept Order</button>
-          <button class="btn btn-outline-dark" onclick="openKitchenTicket('${escapeHtml(o.OrderID)}')" title="Print Ticket"><i class="fa-solid fa-print"></i></button>
-        </div>` : ''}
-        ${isAcc ? `<div class="input-group">
-          <span class="input-group-text">ETA (min)</span>
-          <input type="number" class="form-control" id="prepMin_${escapeHtml(o.OrderID)}" value="${escapeHtml(mins)}" min="1" max="120"
-                 oninput="state.prepInputs['${escapeHtml(o.OrderID)}']=this.value">
-          <button class="btn btn-primary fw-bold" onclick="startPrep('${escapeHtml(o.OrderID)}')">Start Prep</button>
-          <button class="btn btn-outline-dark" onclick="openKitchenTicket('${escapeHtml(o.OrderID)}')" title="Print Ticket"><i class="fa-solid fa-print"></i></button>
-        </div>` : ''}
-        ${isPrep ? `
-          <div class="text-center mb-2"><span class="eta-countdown fs-5" data-eta="${escapeHtml(o.EstimatedCompletionTime)}"></span></div>
-          <div class="d-flex gap-2">
-            <button class="btn btn-success flex-grow-1 fw-bold" onclick="transition('${escapeHtml(o.OrderID)}', 'MARK_READY')">Mark Ready</button>
-            <button class="btn btn-outline-dark" onclick="openKitchenTicket('${escapeHtml(o.OrderID)}')" title="Print Ticket"><i class="fa-solid fa-print"></i></button>
-          </div>` : ''}
-      </div></div>`;
-  }).join('') : '<div class="col-12"><p class="text-muted text-center py-4">No active kitchen orders</p></div>');
-
-  if (focusedOrderId) {
-    const newInp = $(`prepMin_${focusedOrderId}`);
-    if (newInp) {
-      newInp.focus();
-      if (selStart !== null) { try { newInp.setSelectionRange(selStart, selEnd); } catch (e) {} }
-    }
-  }
-}
-
-function startPrep(orderId) {
-  const inp = $(`prepMin_${orderId}`);
-  const mins = inp ? inp.value : (state.prepInputs[orderId] || 15);
-  delete state.prepInputs[orderId];
-  transition(orderId, 'START_PREP', { prepMinutes: mins });
-}
-
 async function transition(orderId, action, params = {}) {
   try {
     showLoading('Updating order…');
     const r = await runAction('transitionOrder', [orderId, action, params], null, action);
-    showDone(r.queued ? 'Saved offline — will sync' : 'Order updated', () => { if (!r.queued) poll(true); });
+    showDone(r.queued ? 'Saved offline — will sync' : 'Order updated', () => {
+      if (!r.queued) poll(true);
+    });
   } catch (err) { hideLoading(); toast(err.message, 'danger'); }
 }
 
-setInterval(() => {
-  const now = Date.now();
-  document.querySelectorAll('.eta-countdown').forEach(el => {
-    const etaStr = el.dataset.eta;
-    if (!etaStr) return;
-    const diff = new Date(etaStr).getTime() - now;
-    if (isNaN(diff)) return;
-    if (diff <= 0) {
-      el.textContent = 'OVERDUE!';
+function renderKitchenDisplay() {
+  const kdsOrders = (state.orders || []).filter(o => KDS_STATUSES.includes(o.OrderStatus));
+  const countBadge = $('kdsPendingCount');
+  if (countBadge) countBadge.textContent = kdsOrders.length;
+
+  const grid = $('kdsGrid');
+  if (!grid) return;
+
+  setHtml(grid, kdsOrders.length ? kdsOrders.map(o => {
+    const itemsHtml = (o.items || []).map(i => {
+      const totalQ = Number(i.Quantity || i.Qty || 1);
+      const sQ = getServedItemQty(i);
+      const badge = sQ >= totalQ
+        ? '<span class="badge bg-success ms-1">Served</span>'
+        : (sQ > 0 ? `<span class="badge bg-warning text-dark ms-1">Served ${sQ}/${totalQ}</span>` : '');
+      return `<li class="mb-1">
+        <span class="fw-bold">${formatOrderItemQtyLabel(i)}</span> ${escapeHtml(i.ItemNameSnapshot)}
+        <span class="badge bg-light text-dark border ms-1">${escapeHtml(i.Station || 'Kitchen')}</span>
+        ${badge}
+      </li>`;
+    }).join('');
+
+    const savedMins = state.prepInputs[o.OrderID] || o.EstimatedPreparationMinutes || 15;
+    let actionBtns = '';
+    if (o.OrderStatus === 'CONFIRMED_BY_COUNTER') {
+      actionBtns = `<button class="btn btn-info text-white fw-bold flex-grow-1" onclick="transition('${escapeHtml(o.OrderID)}', 'ACCEPT_KITCHEN')">
+        <i class="fa-solid fa-thumbs-up me-1"></i>Accept Ticket
+      </button>`;
+    } else if (o.OrderStatus === 'ACCEPTED_BY_KITCHEN') {
+      actionBtns = `
+        <div class="input-group input-group-sm" style="max-width: 135px;">
+          <input type="number" class="form-control fw-bold text-center" min="1" max="180" value="${savedMins}"
+                 onchange="state.prepInputs['${escapeHtml(o.OrderID)}'] = this.value">
+          <span class="input-group-text">min</span>
+        </div>
+        <button class="btn btn-primary fw-bold flex-grow-1" onclick="transition('${escapeHtml(o.OrderID)}', 'START_PREP', { prepMinutes: state.prepInputs['${escapeHtml(o.OrderID)}'] || ${savedMins} })">
+          <i class="fa-solid fa-fire-burner me-1"></i>Start Prep
+        </button>`;
+    } else if (o.OrderStatus === 'PREPARING') {
+      actionBtns = `<button class="btn btn-success fw-bold flex-grow-1" onclick="transition('${escapeHtml(o.OrderID)}', 'MARK_READY')">
+        <i class="fa-solid fa-bell-concierge me-1"></i>Mark Ready
+      </button>`;
+    }
+
+    return `<div class="col-md-6 col-lg-4">
+      <div class="card card-pos kds-card ${escapeHtml(o.OrderStatus)} p-3 h-100 d-flex flex-column">
+        <div class="d-flex justify-content-between align-items-start mb-1">
+          <div>
+            <strong class="fs-5 text-primary">${escapeHtml(o.OrderNumber)}</strong>
+            <span class="badge bg-dark ms-1">${escapeHtml(o.TableNumber || 'Takeout')}</span>
+          </div>
+          <span class="badge bg-${statusColor(o.OrderStatus)}">${escapeHtml(o.OrderStatus.replace(/_/g, ' '))}</span>
+        </div>
+        <div class="small text-muted mb-2">
+          Customer: <strong>${escapeHtml(o.CustomerName || 'Walk-In')}</strong> • Server: ${escapeHtml(o.WaiterName || '—')}
+        </div>
+        <ul class="small ps-3 mb-3 flex-grow-1">${itemsHtml}</ul>
+        ${o.OrderStatus === 'PREPARING' ? `<div class="mb-2 small">ETA Remaining: <span class="eta-countdown" data-eta="${escapeHtml(o.EstimatedCompletionTime)}"></span></div>` : ''}
+        <div class="d-flex gap-2 align-items-center border-top pt-2 mt-auto">
+          ${actionBtns}
+          <button class="btn btn-sm btn-outline-dark" onclick="openKitchenTicket('${escapeHtml(o.OrderID)}')" title="Print Kitchen Ticket">
+            <i class="fa-solid fa-print"></i>
+          </button>
+        </div>
+      </div>
+    </div>`;
+  }).join('') : '<div class="col-12 text-center py-5 text-muted"><i class="fa-solid fa-check-circle fa-2x text-success mb-2 d-block"></i>No pending orders in kitchen!</div>');
+
+  updateCountdowns();
+}
+
+function updateCountdowns() {
+  document.querySelectorAll('.eta-countdown[data-eta]').forEach(el => {
+    const raw = el.dataset.eta;
+    if (!raw) { el.textContent = '—'; return; }
+    const target = new Date(raw).getTime();
+    if (isNaN(target)) { el.textContent = '—'; return; }
+    const diffSec = Math.floor((target - Date.now()) / 1000);
+    if (diffSec <= 0) {
+      const lateMin = Math.floor(Math.abs(diffSec) / 60);
+      const lateSec = Math.abs(diffSec) % 60;
+      el.textContent = `LATE +${lateMin}:${String(lateSec).padStart(2, '0')}`;
       el.classList.add('late');
     } else {
-      const m = Math.floor(diff / 60000);
-      const s = Math.floor((diff % 60000) / 1000);
-      el.textContent = `${m}m ${String(s).padStart(2, '0')}s left`;
+      const m = Math.floor(diffSec / 60);
+      const s = diffSec % 60;
+      el.textContent = `${m}:${String(s).padStart(2, '0')}`;
       el.classList.remove('late');
     }
   });
-}, 1000);
+}
+setInterval(updateCountdowns, 1000);
 
 /* ============================================================
-   THERMAL / STANDARD PRINTING & RECEIPTS
+   PRINT MODE HELPERS & RECEIPT / TICKET PRINTING
    ============================================================ */
-function getPrintMode() { return lsGet('pos_print_mode') || 'thermal'; }
-function setPrintMode(val) {
-  lsSet('pos_print_mode', val);
-  document.querySelectorAll('.print-mode-select').forEach(el => { el.value = val; });
+function getPrintMode() {
+  return lsGet('pos_print_mode') === 'standard' ? 'standard' : 'thermal';
 }
 
-function buildPrintHtml(title, bodyHtml) {
-  const isThermal = getPrintMode() === 'thermal';
+function setPrintMode(mode) {
+  const normalized = mode === 'standard' ? 'standard' : 'thermal';
+  lsSet('pos_print_mode', normalized);
+  document.querySelectorAll('.print-mode-select').forEach(sel => {
+    sel.value = normalized;
+  });
+}
+
+function buildPrintHtml(title, bodyHtml, forceStandard = false) {
+  const isThermal = !forceStandard && getPrintMode() === 'thermal';
+  if (!isThermal) {
+    return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+    <style>
+      @page { size: auto; margin: 14mm 16mm; }
+      * { box-sizing: border-box; }
+      body {
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+        color: #111827;
+        background: #fff;
+        margin: 0;
+        padding: 0;
+        font-size: 12px;
+        line-height: 1.45;
+      }
+      .print-doc { max-width: 960px; margin: 0 auto; }
+      .print-header {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        border-bottom: 2px solid #0f172a;
+        padding-bottom: 10px;
+        margin-bottom: 14px;
+      }
+      .print-title { font-size: 18px; font-weight: 800; color: #0f172a; margin: 0 0 2px; }
+      .print-subtitle { font-size: 11px; color: #475569; margin: 0; }
+      .print-meta { text-align: right; font-size: 11px; color: #334155; }
+      .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+        gap: 8px;
+        margin-bottom: 14px;
+      }
+      .kpi-box {
+        border: 1px solid #cbd5e1;
+        border-radius: 6px;
+        padding: 8px 10px;
+        background: #f8fafc;
+        break-inside: avoid;
+      }
+      .kpi-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; letter-spacing: 0.4px; }
+      .kpi-value { font-size: 15px; font-weight: 800; color: #0f172a; margin-top: 2px; }
+      .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 14px; }
+      .three-col { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; margin-bottom: 14px; }
+      .section-block { margin-bottom: 14px; break-inside: avoid; }
+      .section-title {
+        font-size: 12px;
+        font-weight: 800;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: #0f172a;
+        border-bottom: 1px solid #cbd5e1;
+        padding-bottom: 4px;
+        margin: 0 0 6px;
+      }
+      table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+      th {
+        background: #f1f5f9;
+        color: #1e293b;
+        font-weight: 700;
+        text-align: left;
+        padding: 6px 8px;
+        border-top: 1px solid #94a3b8;
+        border-bottom: 1.5px solid #64748b;
+      }
+      td {
+        padding: 5px 8px;
+        border-bottom: 1px solid #e2e8f0;
+        vertical-align: top;
+      }
+      tr:nth-child(even) td { background: #fafafa; }
+      tr.total-row td {
+        background: #f1f5f9 !important;
+        font-weight: 800;
+        border-top: 1.5px solid #0f172a;
+        border-bottom: 2px solid #0f172a;
+      }
+      .text-end { text-align: right; }
+      .text-center { text-align: center; }
+      .fw-bold { font-weight: 700; }
+      .text-danger { color: #b91c1c; }
+      .text-success { color: #15803d; }
+      .text-muted { color: #64748b; }
+      .pill {
+        display: inline-block;
+        padding: 1px 6px;
+        border-radius: 4px;
+        font-size: 10px;
+        font-weight: 700;
+        border: 1px solid #94a3b8;
+        background: #f8fafc;
+      }
+      .sign-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 24px;
+        margin-top: 26px;
+        padding-top: 8px;
+        break-inside: avoid;
+      }
+      .sign-box { border-top: 1px solid #334155; padding-top: 4px; text-align: center; font-size: 11px; color: #334155; }
+      @media print {
+        body { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      }
+    </style></head><body><div class="print-doc">${bodyHtml}</div></body></html>`;
+  }
+
   return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
   <style>
-    @page { margin: ${isThermal ? '2mm' : '12mm'}; }
+    @page { margin: 2mm; }
     body {
-      font-family: ${isThermal ? "'Courier New', Courier, monospace" : "Arial, sans-serif"};
-      width: ${isThermal ? '74mm' : '100%'};
-      max-width: ${isThermal ? '74mm' : '720px'};
-      margin: 0 auto; color: #000; font-size: ${isThermal ? '12px' : '14px'}; line-height: 1.35;
+      font-family: 'Courier New', Courier, monospace;
+      width: 74mm;
+      max-width: 74mm;
+      margin: 0 auto; color: #000; font-size: 12px; line-height: 1.35;
     }
     h3, h4, h5 { margin: 4px 0; }
     .text-center { text-align: center; } .text-end { text-align: right; }
-    .fw-bold { font-weight: bold; } .small { font-size: ${isThermal ? '11px' : '12px'}; }
+    .fw-bold { font-weight: bold; } .small { font-size: 11px; }
     .text-muted { color: #333; }
     hr { border: none; border-top: 1px dashed #000; margin: 6px 0; }
     table { width: 100%; border-collapse: collapse; margin: 4px 0; }
-    td, th { padding: ${isThermal ? '2px 0' : '6px'}; vertical-align: top; }
+    td, th { padding: 2px 0; vertical-align: top; }
     .d-flex { display: flex; justify-content: space-between; }
     .badge { border: 1px solid #000; padding: 1px 4px; font-weight: bold; }
   </style></head><body>${bodyHtml}</body></html>`;
 }
 
-function openPrintWindow(title, bodyHtml) {
-  const win = window.open('', '_blank', 'width=450,height=650');
+function openPrintWindow(title, bodyHtml, forceStandard = false) {
+  const win = window.open('', '_blank', forceStandard ? 'width=980,height=760' : 'width=450,height=650');
   if (!win) return toast('Please allow pop-ups in your browser to print.', 'warning');
   win.document.open();
-  win.document.write(buildPrintHtml(title, bodyHtml));
+  win.document.write(buildPrintHtml(title, bodyHtml, forceStandard));
   win.document.close();
   win.focus();
   setTimeout(() => { win.print(); win.close(); }, 250);
@@ -6979,8 +7107,175 @@ function exportSalesReportCsv() {
 }
 
 function printSalesReport() {
-  if (!window._lastReport) return toast('Generate a sales report first.', 'warning');
-  openPrintWindow('Sales Report', $('salesReportPrintArea').innerHTML);
+  const r = window._lastReport;
+  if (!r) return toast('Generate a sales report first.', 'warning');
+  const c = r.currency || curr();
+  const name = state.settings.RESTAURANT_NAME || 'Tuna Choice POS';
+  const activeBr = (state.branches || []).find(b => b.BranchID === state.activeBranchId);
+  const scopeLabel = r.allBranches
+    ? 'All Branches (Consolidated)'
+    : (activeBr ? `${activeBr.BranchName} (${activeBr.BranchCode})` : 'Current Branch');
+  const periodLabel = `${r.range?.start || 'Beginning'} to ${r.range?.end || 'Present'}`;
+
+  const branchSec = (r.allBranches && r.branchBreakdown?.length) ? `
+    <div class="section-block">
+      <div class="section-title">Branch Sales Breakdown</div>
+      <table>
+        <thead><tr><th>Branch</th><th class="text-end">Orders</th><th class="text-end">Subtotal</th><th class="text-end">Discounts</th><th class="text-end">VAT</th><th class="text-end">Avg Order</th><th class="text-end">Net Sales</th><th class="text-end">Share</th></tr></thead>
+        <tbody>${r.branchBreakdown.map(b => `<tr><td><strong>${escapeHtml(b.branchName)}</strong></td><td class="text-end">${b.orders}</td><td class="text-end">${c}${b.subtotal.toFixed(2)}</td><td class="text-end">${c}${b.discount.toFixed(2)}</td><td class="text-end">${c}${b.tax.toFixed(2)}</td><td class="text-end">${c}${b.avgOrder.toFixed(2)}</td><td class="text-end fw-bold">${c}${b.sales.toFixed(2)}</td><td class="text-end">${b.share}%</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : '';
+
+  const html = `
+    <div class="print-header">
+      <div>
+        <div class="print-title">${escapeHtml(name)} — Sales Report</div>
+        <div class="print-subtitle">Scope: <strong>${escapeHtml(scopeLabel)}</strong> &bull; Period: <strong>${escapeHtml(periodLabel)}</strong></div>
+      </div>
+      <div class="print-meta">
+        <div>Printed: ${new Date().toLocaleString()}</div>
+        <div>Prepared by: <strong>${escapeHtml(state.user?.fullName || 'Admin')}</strong></div>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-box"><div class="kpi-label">Net Sales</div><div class="kpi-value">${c}${r.totals.sales.toFixed(2)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Paid Orders</div><div class="kpi-value">${r.counts.paid}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Avg Order Value</div><div class="kpi-value">${c}${r.averageOrderValue.toFixed(2)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Discounts Given</div><div class="kpi-value">${c}${r.totals.discount.toFixed(2)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Items Sold</div><div class="kpi-value">${r.totals.items}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Refunded / Voided</div><div class="kpi-value text-danger">${c}${(r.totals.refunded || 0).toFixed(2)}</div></div>
+    </div>
+
+    ${branchSec}
+
+    <div class="two-col">
+      <div class="section-block">
+        <div class="section-title">Sales by Payment Method</div>
+        <table>
+          <thead><tr><th>Method</th><th class="text-end">Txns</th><th class="text-end">Total</th><th class="text-end">Share</th></tr></thead>
+          <tbody>${(r.paymentBreakdown || []).map(p => `<tr><td><strong>${escapeHtml(p.method)}</strong></td><td class="text-end">${p.orders}</td><td class="text-end fw-bold">${c}${p.sales.toFixed(2)}</td><td class="text-end">${p.share}%</td></tr>`).join('') || '<tr><td colspan="4" class="text-muted text-center">No data</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="section-block">
+        <div class="section-title">VAT, Discount &amp; Service Summary</div>
+        <table>
+          <tbody>
+            <tr><td>Gross Subtotal</td><td class="text-end">${c}${(r.totals.subtotal || 0).toFixed(2)}</td></tr>
+            <tr><td>Senior / PWD Discount (${getSeniorPct()}%)</td><td class="text-end text-danger">-${c}${(r.totals.seniorDiscount || 0).toFixed(2)}</td></tr>
+            <tr><td>Senior / PWD Less VAT</td><td class="text-end text-danger">-${c}${(r.totals.seniorLessVat || 0).toFixed(2)}</td></tr>
+            <tr><td>Manual / Promo Discount</td><td class="text-end text-danger">-${c}${(r.totals.manualDiscount || 0).toFixed(2)}</td></tr>
+            <tr><td>VATable Sales</td><td class="text-end">${c}${(r.totals.vatableSales || 0).toFixed(2)}</td></tr>
+            <tr><td>VAT-Exempt Sales</td><td class="text-end">${c}${(r.totals.vatExemptSales || 0).toFixed(2)}</td></tr>
+            <tr><td>VAT Collected</td><td class="text-end">${c}${(r.totals.tax || 0).toFixed(2)}</td></tr>
+            <tr><td>Service Charge</td><td class="text-end">${c}${(r.totals.service || 0).toFixed(2)}</td></tr>
+            <tr class="total-row"><td>NET TOTAL SALES</td><td class="text-end">${c}${r.totals.sales.toFixed(2)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="three-col">
+      <div class="section-block">
+        <div class="section-title">Sales by Category</div>
+        <table>
+          <thead><tr><th>Category</th><th class="text-end">Qty</th><th class="text-end">Gross</th></tr></thead>
+          <tbody>${(r.categoryBreakdown || []).map(cat => `<tr><td>${escapeHtml(cat.category)}</td><td class="text-end">${cat.quantity}</td><td class="text-end fw-bold">${c}${cat.sales.toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted text-center">No data</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="section-block">
+        <div class="section-title">Sales by Order Type</div>
+        <table>
+          <thead><tr><th>Type</th><th class="text-end">Orders</th><th class="text-end">Net Sales</th></tr></thead>
+          <tbody>${(r.orderTypeBreakdown || []).map(ot => `<tr><td>${escapeHtml(ot.type)}</td><td class="text-end">${ot.orders}</td><td class="text-end fw-bold">${c}${ot.sales.toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted text-center">No data</td></tr>'}</tbody>
+        </table>
+      </div>
+      <div class="section-block">
+        <div class="section-title">Staff Performance</div>
+        <table>
+          <thead><tr><th>Staff</th><th class="text-end">Orders</th><th class="text-end">Net Sales</th></tr></thead>
+          <tbody>${(r.serverBreakdown || []).map(sv => `<tr><td>${escapeHtml(sv.server)}</td><td class="text-end">${sv.orders}</td><td class="text-end fw-bold">${c}${sv.sales.toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted text-center">No data</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <div class="section-title">Top Selling Items</div>
+      <table>
+        <thead><tr><th>Item Name</th><th class="text-end">Qty Sold</th><th class="text-end">Gross Sales</th><th class="text-end">Share</th></tr></thead>
+        <tbody>${(r.topItems || []).map(x => `<tr><td>${escapeHtml(x.name)}</td><td class="text-end">${x.quantity}</td><td class="text-end fw-bold">${c}${x.sales.toFixed(2)}</td><td class="text-end">${x.share}%</td></tr>`).join('') || '<tr><td colspan="4" class="text-muted text-center">No items sold</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    ${(r.daily && r.daily.length) ? `
+    <div class="section-block">
+      <div class="section-title">Daily Sales Breakdown</div>
+      <table>
+        <thead><tr><th>Date</th><th class="text-end">Orders</th><th class="text-end">Subtotal</th><th class="text-end">Discount</th><th class="text-end">VAT</th><th class="text-end">Net Total</th></tr></thead>
+        <tbody>${r.daily.map(d => `<tr><td>${escapeHtml(d.date)}</td><td class="text-end">${d.orders}</td><td class="text-end">${c}${d.subtotal.toFixed(2)}</td><td class="text-end">${c}${d.discount.toFixed(2)}</td><td class="text-end">${c}${d.tax.toFixed(2)}</td><td class="text-end fw-bold">${c}${d.sales.toFixed(2)}</td></tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+
+    <div class="section-block">
+      <div class="section-title">Paid Order Details (${r.orders.length})</div>
+      <table>
+        <thead>
+          <tr>
+            <th>Date &amp; Time</th>
+            ${r.allBranches ? '<th>Branch</th>' : ''}
+            <th>Order #</th>
+            <th>Table</th>
+            <th>Customer</th>
+            <th>Method</th>
+            <th class="text-end">Cash</th>
+            <th class="text-end">Digital/Card</th>
+            <th class="text-end">Disc.</th>
+            <th class="text-end">Total</th>
+          </tr>
+        </thead>
+        <tbody>${r.orders.map(o => {
+          const nonCashDisp = o.nonCashAmount > 0 ? `${c}${o.nonCashAmount.toFixed(2)}${o.isHybrid ? ` (${escapeHtml(o.nonCashLabel)})` : ''}` : '—';
+          return `<tr>
+            <td>${escapeHtml(o.date)} ${escapeHtml(o.time)}</td>
+            ${r.allBranches ? `<td>${escapeHtml(o.branch)}</td>` : ''}
+            <td><strong>${escapeHtml(o.orderNumber)}</strong></td>
+            <td>${escapeHtml(o.table)}</td>
+            <td>${escapeHtml(o.customer)}</td>
+            <td>${escapeHtml(o.method)}</td>
+            <td class="text-end">${o.cashAmount > 0 ? c + o.cashAmount.toFixed(2) : '—'}</td>
+            <td class="text-end">${nonCashDisp}</td>
+            <td class="text-end">${c}${o.discount.toFixed(2)}</td>
+            <td class="text-end fw-bold">${c}${o.total.toFixed(2)}</td>
+          </tr>`;
+        }).join('') || '<tr><td colspan="10" class="text-muted text-center">No orders</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    ${(r.refunds && r.refunds.length) ? `
+    <div class="section-block">
+      <div class="section-title text-danger">Item Refunds &amp; Voided Orders (${r.refunds.length})</div>
+      <table>
+        <thead><tr><th>Date &amp; Time</th>${r.allBranches ? '<th>Branch</th>' : ''}<th>Order #</th><th>Type</th><th class="text-end">Amount</th><th>Details &amp; Reason</th><th>Staff</th></tr></thead>
+        <tbody>${r.refunds.map(rf => `<tr>
+          <td>${escapeHtml(rf.dateTime)}</td>
+          ${r.allBranches ? `<td>${escapeHtml(rf.branch)}</td>` : ''}
+          <td><strong>${escapeHtml(rf.orderNumber)}</strong></td>
+          <td><span class="pill">${escapeHtml(rf.action.replace(/_/g, ' '))}</span></td>
+          <td class="text-end fw-bold text-danger">${c}${Number(rf.amount || 0).toFixed(2)}</td>
+          <td>${escapeHtml(rf.details)}</td>
+          <td>${escapeHtml(rf.staff)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+
+    <div class="sign-grid">
+      <div class="sign-box">Prepared By</div>
+      <div class="sign-box">Checked By (Supervisor)</div>
+      <div class="sign-box">Approved By (Manager / Admin)</div>
+    </div>
+  `;
+
+  openPrintWindow(`Sales Report (${periodLabel})`, html, true);
 }
 
 function renderEODReportHtml(r) {
@@ -7183,8 +7478,128 @@ async function deleteEodClosing(reportId, businessDate) {
 }
 
 function printEODReport() {
-  if (!window._lastEOD) return toast('Generate the Z-Reading report first', 'warning');
-  openPrintWindow('End of Day Z-Reading', $('eodPrintArea').innerHTML);
+  const r = window._lastEOD;
+  if (!r) return toast('Generate the Z-Reading report first', 'warning');
+  const c = r.currency || curr();
+  const drawer = r.cashDrawer || {
+    openingFloat: 0, cashSales: 0, cashTendered: 0, changeGiven: 0, expectedCash: 0, actualCash: null, variance: null
+  };
+
+  let varianceLabel = 'Not Counted';
+  let varianceCls = '';
+  if (drawer.actualCash !== null && drawer.actualCash !== undefined) {
+    const v = Number(drawer.variance || 0);
+    if (Math.abs(v) < 0.009) { varianceLabel = `${c}0.00 (BALANCED)`; varianceCls = 'text-success'; }
+    else if (v > 0) { varianceLabel = `+${c}${v.toFixed(2)} (OVER)`; }
+    else { varianceLabel = `-${c}${Math.abs(v).toFixed(2)} (SHORT)`; varianceCls = 'text-danger'; }
+  }
+
+  const html = `
+    <div class="print-header">
+      <div>
+        <div class="print-title">${escapeHtml(r.restaurantName)}</div>
+        <div class="print-subtitle"><strong>END OF DAY Z-READING REPORT (${escapeHtml(r.reportNo)})</strong></div>
+        <div class="print-subtitle">${escapeHtml(r.branchName)}${r.branchAddress ? ' &bull; ' + escapeHtml(r.branchAddress) : ''}</div>
+      </div>
+      <div class="print-meta">
+        <div>Business Date: <strong>${escapeHtml(r.date)}</strong></div>
+        <div>Generated By: <strong>${escapeHtml(r.generatedBy)}</strong></div>
+        <div>Printed: ${escapeHtml(r.printedAt)}</div>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-box"><div class="kpi-label">Net Total Sales</div><div class="kpi-value">${c}${r.totals.sales.toFixed(2)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Paid Orders</div><div class="kpi-value">${r.counts.paid}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Items Sold Qty</div><div class="kpi-value">${r.counts.itemsQty}</div></div>
+      <div class="kpi-box"><div class="kpi-label">Refunded / Voided</div><div class="kpi-value text-danger">${c}${(r.totals.refunded || 0).toFixed(2)}</div></div>
+    </div>
+
+    <div class="two-col">
+      <div class="section-block">
+        <div class="section-title">Sales &amp; Tax Breakdown</div>
+        <table>
+          <tbody>
+            <tr><td>Gross Subtotal</td><td class="text-end">${c}${r.totals.subtotal.toFixed(2)}</td></tr>
+            <tr><td>Less: VAT-Exempt</td><td class="text-end text-danger">-${c}${r.totals.lessVat.toFixed(2)}</td></tr>
+            <tr><td>Senior / PWD Discounts</td><td class="text-end text-danger">-${c}${(r.totals.seniorDiscount || 0).toFixed(2)}</td></tr>
+            <tr><td>Manual / Regular Discounts</td><td class="text-end text-danger">-${c}${(r.totals.regularDiscount || 0).toFixed(2)}</td></tr>
+            <tr><td>VATable Sales</td><td class="text-end">${c}${r.totals.vatableSales.toFixed(2)}</td></tr>
+            <tr><td>VAT-Exempt Sales</td><td class="text-end">${c}${r.totals.vatExemptSales.toFixed(2)}</td></tr>
+            <tr><td>VAT Amount</td><td class="text-end">${c}${r.totals.tax.toFixed(2)}</td></tr>
+            <tr><td>Service Charge</td><td class="text-end">${c}${r.totals.serviceCharge.toFixed(2)}</td></tr>
+            <tr class="total-row"><td>NET TOTAL SALES</td><td class="text-end">${c}${r.totals.sales.toFixed(2)}</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="section-block">
+        <div class="section-title">Cash Drawer Reconciliation</div>
+        <table style="margin-bottom: 12px;">
+          <tbody>
+            <tr><td>Opening Cash Float</td><td class="text-end fw-bold">${c}${Number(drawer.openingFloat || 0).toFixed(2)}</td></tr>
+            <tr><td>(+) Net Cash Sales</td><td class="text-end text-success fw-bold">${c}${Number(drawer.cashSales || 0).toFixed(2)}</td></tr>
+            <tr class="total-row"><td>Expected Cash in Drawer</td><td class="text-end">${c}${Number(drawer.expectedCash || 0).toFixed(2)}</td></tr>
+            <tr><td>Actual Cash Counted</td><td class="text-end fw-bold">${drawer.actualCash !== null && drawer.actualCash !== undefined ? c + Number(drawer.actualCash).toFixed(2) : 'Not entered'}</td></tr>
+            <tr class="total-row"><td>Cash Variance</td><td class="text-end ${varianceCls}">${varianceLabel}</td></tr>
+          </tbody>
+        </table>
+
+        <div class="section-title">Payment Method Totals</div>
+        <table>
+          <thead><tr><th>Method</th><th class="text-end">Count</th><th class="text-end">Amount</th></tr></thead>
+          <tbody>${(r.paymentBreakdown || []).map(m => `<tr><td><strong>${escapeHtml(m.method)}</strong></td><td class="text-end">${m.count}</td><td class="text-end fw-bold">${c}${Number(m.total || 0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted text-center">No paid transactions</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="section-block">
+      <div class="section-title">Selling Items Summary (${r.counts.itemsQty} total qty)</div>
+      <table>
+        <thead><tr><th>Menu Item</th><th class="text-end">Qty Sold</th><th class="text-end">Total Sales</th></tr></thead>
+        <tbody>${(r.itemsSold || []).map(it => `<tr><td>${escapeHtml(it.name)}</td><td class="text-end">${it.quantity}</td><td class="text-end fw-bold">${c}${Number(it.total || 0).toFixed(2)}</td></tr>`).join('') || '<tr><td colspan="3" class="text-muted text-center">No items sold</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    ${(r.refundLogs && r.refundLogs.length) ? `
+    <div class="section-block">
+      <div class="section-title text-danger">Item Refunds &amp; Voided Orders (${r.counts.refunds || 0})</div>
+      <table>
+        <thead><tr><th>Time</th><th>Order #</th><th>Action</th><th class="text-end">Amount</th><th>Details &amp; Reason</th></tr></thead>
+        <tbody>${r.refundLogs.map(rf => `<tr>
+          <td>${escapeHtml(rf.time)}</td>
+          <td><strong>${escapeHtml(rf.orderNumber)}</strong></td>
+          <td><span class="pill">${escapeHtml(rf.action.replace(/_/g, ' '))}</span></td>
+          <td class="text-end fw-bold text-danger">${c}${Number(rf.amount || 0).toFixed(2)}</td>
+          <td>${escapeHtml(rf.details)}</td>
+        </tr>`).join('')}</tbody>
+      </table>
+    </div>` : ''}
+
+    <div class="section-block">
+      <div class="section-title">Daily Transaction Log (${r.transactionLogs ? r.transactionLogs.length : 0} orders)</div>
+      <table>
+        <thead><tr><th>Time</th><th>Order #</th><th>Table</th><th>Payment</th><th>Status</th><th class="text-end">Total</th><th>Notes</th></tr></thead>
+        <tbody>${(r.transactionLogs || []).map(tx => `<tr>
+          <td>${escapeHtml(tx.time)}</td>
+          <td><strong>${escapeHtml(tx.orderNumber)}</strong></td>
+          <td>${escapeHtml(tx.table)}</td>
+          <td>${escapeHtml(tx.method)}</td>
+          <td><span class="pill">${escapeHtml(tx.paymentStatus)}</span></td>
+          <td class="text-end fw-bold">${c}${Number(tx.total || 0).toFixed(2)}</td>
+          <td>${escapeHtml(tx.note || '—')}</td>
+        </tr>`).join('') || '<tr><td colspan="7" class="text-muted text-center">No transactions</td></tr>'}</tbody>
+      </table>
+    </div>
+
+    <div class="sign-grid">
+      <div class="sign-box">Cashier / Counter Signature</div>
+      <div class="sign-box">Supervisor Verification</div>
+      <div class="sign-box">Manager / Admin Approval</div>
+    </div>
+  `;
+
+  openPrintWindow(`Z-Reading Report (${r.date})`, html, true);
 }
 
 async function closePOS() {
