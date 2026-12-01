@@ -17,14 +17,27 @@
     }
     .sidebar {
       min-height: calc(100vh - 56px); background: #0f172a; color: #cbd5e1; padding-top: 10px;
+      transition: width 0.2s ease, flex 0.2s ease;
     }
     .sidebar .nav-link {
       color: #cbd5e1; padding: 12px 20px; border-radius: 8px; margin: 2px 10px; font-weight: 500;
+      display: flex; align-items: center; white-space: nowrap;
     }
     .sidebar .nav-link:hover, .sidebar .nav-link.active {
       background: #1e293b; color: #f59e0b;
     }
-    .sidebar .nav-link i { width: 22px; }
+    .sidebar .nav-link i { width: 22px; text-align: center; flex-shrink: 0; }
+    @media (min-width: 768px) {
+      .main-shell-row { flex-wrap: nowrap; }
+      .sidebar { flex: 0 0 220px; width: 220px; max-width: 220px; }
+      .main-content-area { flex: 1 1 auto; min-width: 0; width: auto; }
+      .sidebar.sidebar-collapsed { flex: 0 0 68px; width: 68px; max-width: 68px; }
+      .sidebar.sidebar-collapsed .nav-section-label,
+      .sidebar.sidebar-collapsed .nav-link-text { display: none; }
+      .sidebar.sidebar-collapsed .nav-section-header { justify-content: center !important; padding: 10px 6px 4px; }
+      .sidebar.sidebar-collapsed .nav-link { justify-content: center; padding: 12px 0; margin: 4px 10px; }
+      .sidebar.sidebar-collapsed .nav-link i { margin-right: 0 !important; font-size: 1.1rem; }
+    }
     .mobile-bottom-nav {
       position: fixed; bottom: 0; left: 0; right: 0; z-index: 1030;
       background: #0f172a; display: flex; justify-content: space-around;
@@ -147,6 +160,9 @@
       <div class="ms-auto d-flex align-items-center gap-2 gap-md-3 text-light">
         <div id="branchSwitcherWrap" class="d-flex align-items-center gap-1"></div>
         <span class="sync-indicator d-none d-sm-inline" id="syncStatus"><i class="fa-solid fa-bolt text-warning me-1"></i>Connecting Realtime…</span>
+        <button type="button" class="btn btn-warning btn-sm fw-bold d-none" id="btnSyncNow" onclick="syncNowManual()" title="Upload &amp; sync offline transactions">
+          <i class="fa-solid fa-cloud-arrow-up me-1"></i>Sync (<span id="syncQueueCount">0</span>)
+        </button>
 
         <button class="btn btn-outline-warning btn-sm fw-bold" onclick="openHelpModal()">
           <i class="fa-solid fa-circle-question me-1"></i><span class="d-none d-sm-inline">Help &amp; Guide</span>
@@ -168,16 +184,21 @@
   </nav>
 
   <div class="container-fluid">
-    <div class="row">
+    <div class="row main-shell-row">
       <!-- Desktop Sidebar -->
-      <div class="col-md-2 d-none d-md-block sidebar">
-        <div class="nav-section-title">Operations</div>
+      <div class="col-md-2 d-none d-md-block sidebar" id="desktopSidebar">
+        <div class="nav-section-title nav-section-header d-flex align-items-center justify-content-between">
+          <span class="nav-section-label">Operations</span>
+          <button type="button" class="btn btn-sm btn-link text-secondary p-0 lh-1" id="sidebarToggleBtn" onclick="toggleDesktopSidebar()" title="Collapse sidebar">
+            <i class="fa-solid fa-angles-left" id="sidebarToggleIcon"></i>
+          </button>
+        </div>
         <div class="nav flex-column navMenu">
-          <a href="#" class="nav-link" data-view="waiter"><i class="fa-solid fa-gauge-high"></i> Dashboard</a>
-          <a href="#" class="nav-link" data-view="counter"><i class="fa-solid fa-receipt"></i> Counter</a>
-          <a href="#" class="nav-link" data-view="kitchen"><i class="fa-solid fa-fire"></i> Kitchen</a>
-          <div class="nav-section-title">Admin</div>
-          <a href="#" class="nav-link" data-view="admin"><i class="fa-solid fa-sliders"></i> Admin Setting</a>
+          <a href="#" class="nav-link" data-view="waiter" title="Dashboard"><i class="fa-solid fa-gauge-high me-2"></i><span class="nav-link-text">Dashboard</span></a>
+          <a href="#" class="nav-link" data-view="counter" title="Counter"><i class="fa-solid fa-receipt me-2"></i><span class="nav-link-text">Counter</span></a>
+          <a href="#" class="nav-link" data-view="kitchen" title="Kitchen"><i class="fa-solid fa-fire me-2"></i><span class="nav-link-text">Kitchen</span></a>
+          <div class="nav-section-title nav-section-header"><span class="nav-section-label">Admin</span></div>
+          <a href="#" class="nav-link" data-view="admin" title="Admin Setting"><i class="fa-solid fa-sliders me-2"></i><span class="nav-link-text">Admin Setting</span></a>
         </div>
       </div>
 
@@ -1740,6 +1761,49 @@ state.bootVer = null;
 state.adminLoadedAt = 0;
 
 /* ============================================================
+   OFFLINE CREDENTIAL VAULT (FOR OFFLINE LOGIN / RE-AUTH)
+   ============================================================ */
+async function hashOfflineCred(username, password) {
+  const raw = `${String(username || '').trim().toLowerCase()}::${String(password || '')}`;
+  try {
+    if (window.crypto && window.crypto.subtle) {
+      const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch (e) {}
+  let h = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    h ^= raw.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return 'fnv_' + (h >>> 0).toString(16);
+}
+
+async function saveOfflineUserCredential(username, password, userObj, token) {
+  if (!username || !password || !userObj) return;
+  try {
+    const key = String(username).trim().toLowerCase();
+    const vault = (await Store.get('offline_auth_vault')) || {};
+    vault[key] = {
+      hash: await hashOfflineCred(key, password),
+      user: userObj,
+      token: token || ('offline-tok-' + uuid()),
+      savedAt: Date.now()
+    };
+    await Store.set('offline_auth_vault', vault);
+  } catch (e) {}
+}
+
+async function verifyOfflineUserCredential(username, password) {
+  const key = String(username || '').trim().toLowerCase();
+  const vault = (await Store.get('offline_auth_vault')) || {};
+  const entry = vault[key];
+  if (!entry) return null;
+  const h = await hashOfflineCred(key, password);
+  return entry.hash === h ? entry : null;
+}
+
+/* ============================================================
    UOM (UNIT OF MEASURE) HELPERS
    ============================================================ */
 function getLocalMenuUomsMap() {
@@ -1814,6 +1878,28 @@ function formatOrderItemQtyLabel(it) {
 function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
 function lsDel(k) { try { localStorage.removeItem(k); } catch (e) {} }
+
+function applyDesktopSidebarState(collapsed) {
+  const sidebar = $('desktopSidebar');
+  const icon = $('sidebarToggleIcon');
+  const btn = $('sidebarToggleBtn');
+  if (!sidebar) return;
+  sidebar.classList.toggle('sidebar-collapsed', collapsed);
+  if (icon) {
+    icon.className = collapsed ? 'fa-solid fa-angles-right text-warning' : 'fa-solid fa-angles-left';
+  }
+  if (btn) {
+    btn.title = collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+  }
+}
+
+function toggleDesktopSidebar() {
+  const sidebar = $('desktopSidebar');
+  if (!sidebar) return;
+  const nextCollapsed = !sidebar.classList.contains('sidebar-collapsed');
+  lsSet('pos_sidebar_collapsed', nextCollapsed ? '1' : '0');
+  applyDesktopSidebarState(nextCollapsed);
+}
 
 const Store = (function () {
   const mem = {};
@@ -2347,32 +2433,34 @@ async function callServer(fnName, ...args) {
     case 'createOrder': {
       const [, p] = args;
       const orderId = p.clientId || uuid();
-      const orderNum = 'ORD-' + Date.now().toString().slice(-6);
-      const { error: oErr } = await sbClient.from('orders').insert({
+      const orderNum = p.offlineOrderNumber || ('ORD-' + Date.now().toString().slice(-6));
+      const { error: oErr } = await sbClient.from('orders').upsert({
         OrderID: orderId,
         OrderNumber: orderNum,
         BranchID: bId,
         TableID: p.tableId || null,
         TableNumber: p.tableNumber || 'Takeout',
         OrderType: p.tableId ? 'Dine-In' : 'Takeout',
-        CustomerName: 'Walk-In Customer',
-        WaiterID: state.user?.userId || null,
-        WaiterName: state.user?.fullName || 'Staff',
+        CustomerName: p.customerName || 'Walk-In Customer',
+        WaiterID: p.waiterId || state.user?.userId || null,
+        WaiterName: p.waiterName || state.user?.fullName || 'Staff',
         Subtotal: p.subtotal,
         GrandTotal: p.subtotal,
         Status: 'Open',
         OrderStatus: 'PENDING_COUNTER',
         PaymentStatus: 'UNPAID',
-        CreatedBy: state.user?.userId || null
-      });
+        CreatedAt: p.createdAt || new Date().toISOString(),
+        CreatedBy: p.waiterId || state.user?.userId || null
+      }, { onConflict: 'OrderID' });
       if (oErr) throw new Error(oErr.message);
 
       if (p.items && p.items.length) {
+        await sbClient.from('order_items').delete().eq('OrderID', orderId);
         const rows = p.items.map(i => {
           const isKg = (i.uom === 'Kg');
           const snapName = isKg && !/\(\s*kg\s*\)/i.test(i.itemName) ? `${i.itemName} (Kg)` : i.itemName;
           return {
-            OrderItemID: uuid(),
+            OrderItemID: i.orderItemId || uuid(),
             OrderID: orderId,
             BranchID: bId,
             ItemID: i.menuItemId,
@@ -2688,9 +2776,11 @@ async function callServer(fnName, ...args) {
       return { success: true, message: `Transferred to ${newTableNumber}` };
     }
     case 'mergeTableOrders': {
-      const [, srcTableId, tgtTableId] = args;
-      const srcOrder = state.orders.find(o => o.TableID === srcTableId);
-      const tgtOrder = state.orders.find(o => o.TableID === tgtTableId);
+      const [, srcTableId, tgtTableId, explicitSrcOrderId, explicitTgtOrderId] = args;
+      let srcOrder = explicitSrcOrderId ? (await sbClient.from('orders').select('*').eq('OrderID', explicitSrcOrderId).maybeSingle()).data : null;
+      let tgtOrder = explicitTgtOrderId ? (await sbClient.from('orders').select('*').eq('OrderID', explicitTgtOrderId).maybeSingle()).data : null;
+      if (!srcOrder) srcOrder = state.orders.find(o => o.TableID === srcTableId);
+      if (!tgtOrder) tgtOrder = state.orders.find(o => o.TableID === tgtTableId);
       if (!srcOrder || !tgtOrder) throw new Error('Active orders not found for selected tables.');
       await sbClient.from('order_items').update({ OrderID: tgtOrder.OrderID }).eq('OrderID', srcOrder.OrderID);
       const newSub = Number(tgtOrder.Subtotal || 0) + Number(srcOrder.Subtotal || 0);
@@ -3666,23 +3756,42 @@ const triggerRealtimeRefresh = debounce(() => {
 function startRealtime() {
   stopRealtime();
   if (!sbClient || !state.token) return;
+
+  // Detect sandboxed environments (e.g. Canvas) where WebSockets are blocked
+  let wsSupported = typeof window.WebSocket === 'function';
+  if (wsSupported && window.isSecureContext === false && location.protocol === 'https:') {
+    wsSupported = false;
+  }
+  if (!wsSupported) {
+    state.realtimeConnected = false;
+    updateSyncIndicator(navigator.onLine);
+    return;
+  }
+
   const bId = state.activeBranchId || (state.user && state.user.branchId) || 'branch-main';
 
-  state.realtimeChannel = sbClient
-    .channel(`pos-branch-${bId}`)
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `BranchID=eq.${bId}` }, () => {
-      triggerRealtimeRefresh();
-    })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items', filter: `BranchID=eq.${bId}` }, () => {
-      triggerRealtimeRefresh();
-    })
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'restaurant_tables', filter: `BranchID=eq.${bId}` }, () => {
-      triggerRealtimeRefresh();
-    })
-    .subscribe((status) => {
-      state.realtimeConnected = (status === 'SUBSCRIBED');
-      updateSyncIndicator(navigator.onLine);
-    });
+  try {
+    state.realtimeChannel = sbClient
+      .channel(`pos-branch-${bId}`)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders', filter: `BranchID=eq.${bId}` }, () => {
+        triggerRealtimeRefresh();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'order_items', filter: `BranchID=eq.${bId}` }, () => {
+        triggerRealtimeRefresh();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'restaurant_tables', filter: `BranchID=eq.${bId}` }, () => {
+        triggerRealtimeRefresh();
+      })
+      .subscribe((status) => {
+        state.realtimeConnected = (status === 'SUBSCRIBED');
+        updateSyncIndicator(navigator.onLine);
+      });
+  } catch (err) {
+    // Gracefully fall back to HTTP polling when WebSocket creation throws SecurityError
+    state.realtimeChannel = null;
+    state.realtimeConnected = false;
+    updateSyncIndicator(navigator.onLine);
+  }
 }
 
 function stopRealtime() {
@@ -3829,13 +3938,15 @@ function applyOptimistic(item) {
       const p = a[0] || {};
       if (state.orders.some(o => o.OrderID === item.id)) return;
       const sub = p.subtotal || 0;
-      const iso = new Date(item.ts).toISOString();
+      const iso = p.createdAt || new Date(item.ts).toISOString();
+      const ordNum = p.offlineOrderNumber || ('OFF-' + item.id.replace(/-/g, '').slice(0, 6).toUpperCase());
       state.orders.push({
         OrderID: item.id,
-        OrderNumber: 'OFFLINE-' + item.id.replace(/-/g, '').slice(0, 4).toUpperCase(),
-        TableID: p.tableId || '', TableNumber: p.tableNumber || '',
-        CustomerName: 'Walk-In Customer',
-        WaiterID: state.user ? state.user.userId : '', WaiterName: state.user ? state.user.fullName : '',
+        OrderNumber: ordNum,
+        TableID: p.tableId || '', TableNumber: p.tableNumber || 'Takeout',
+        CustomerName: p.customerName || 'Walk-In Customer',
+        WaiterID: p.waiterId || (state.user ? state.user.userId : ''),
+        WaiterName: p.waiterName || (state.user ? state.user.fullName : 'Staff'),
         CounterID: '', CounterName: '',
         Subtotal: sub, Discount: 0, DiscountReason: '',
         Tax: 0, ServiceCharge: 0, GrandTotal: sub,
@@ -3846,7 +3957,7 @@ function applyOptimistic(item) {
           const isKg = (i.uom === 'Kg');
           const snapName = isKg && !/\(\s*kg\s*\)/i.test(i.itemName) ? `${i.itemName} (Kg)` : i.itemName;
           return {
-            OrderItemID: uuid(), OrderID: item.id, MenuItemID: i.menuItemId, ItemNameSnapshot: snapName,
+            OrderItemID: i.orderItemId || uuid(), OrderID: item.id, MenuItemID: i.menuItemId, ItemNameSnapshot: snapName,
             UnitPriceSnapshot: i.price, Quantity: i.quantity, Station: i.station || 'Kitchen', Status: 'PENDING', KitchenStatus: 'Pending'
           };
         })
@@ -3912,11 +4023,16 @@ function applyOptimistic(item) {
         ReferenceNumber: p.referenceNumber || ''
       }];
       if (o.OrderStatus === 'PENDING_COUNTER') {
-        o.OrderStatus = 'CONFIRMED_BY_COUNTER';
-        if (o.TableID) setTableStatus(o.TableID, 'Occupied');
+        o.OrderStatus = isKdsDisabled() ? 'READY' : 'CONFIRMED_BY_COUNTER';
+        if (o.TableID) setTableStatus(o.TableID, isKdsDisabled() ? 'Ready to Serve' : 'Occupied');
       }
       o.PaymentStatus = 'PAID'; o.AmountPaid = Number(o.GrandTotal || 0);
+      o.PaymentMethod = p.paymentMethod || 'Cash';
+      o.DeliveryPlatform = p.deliveryPlatform || '';
+      o.ReferenceNumber = p.referenceNumber || '';
+      o.ChangeAmount = p.changeAmount !== undefined ? Number(p.changeAmount) : Math.max(0, received - due);
       o.CounterName = state.user ? state.user.fullName : '';
+      o.PaidAt = new Date(item.ts).toISOString();
     } else if (item.fn === 'cleanTable') {
       setTableStatus(a[0], 'Available');
     } else if (item.fn === 'toggleTableReservation') {
@@ -3930,20 +4046,102 @@ function applyOptimistic(item) {
         tt.Status = 'Reserved'; tt.ReservedFor = ft.ReservedFor || '';
         ft.Status = 'Available'; ft.ReservedFor = '';
       }
+    } else if (item.fn === 'transferTableOrder') {
+      const o = state.orders.find(x => x.OrderID === a[0]);
+      if (o) {
+        const oldTableId = o.TableID;
+        const oldTbl = (state.tables || []).find(x => x.TableID === oldTableId);
+        o.TableID = a[1];
+        o.TableNumber = a[2] || '';
+        setTableStatus(a[1], oldTbl ? oldTbl.Status : 'Occupied');
+        if (oldTableId) setTableStatus(oldTableId, 'Available');
+      }
+    } else if (item.fn === 'mergeTableOrders') {
+      const srcTableId = a[0], tgtTableId = a[1];
+      const srcOrder = state.orders.find(x => x.TableID === srcTableId);
+      const tgtOrder = state.orders.find(x => x.TableID === tgtTableId);
+      if (srcOrder && tgtOrder) {
+        tgtOrder.items = [...(tgtOrder.items || []), ...(srcOrder.items || [])];
+        const newSub = Number(tgtOrder.Subtotal || 0) + Number(srcOrder.Subtotal || 0);
+        tgtOrder.Subtotal = newSub;
+        tgtOrder.GrandTotal = newSub;
+        state.orders = state.orders.filter(x => x.OrderID !== srcOrder.OrderID);
+        setTableStatus(srcTableId, 'Available');
+      }
+    } else if (item.fn === 'refundOrderItems') {
+      const p = a[0] || {};
+      const o = state.orders.find(x => x.OrderID === p.orderId);
+      if (!o) return;
+      if (p.fullVoid) {
+        state.orders = state.orders.filter(x => x.OrderID !== o.OrderID);
+        if (o.TableID) setTableStatus(o.TableID, 'Available');
+        return;
+      }
+      const refundMap = {};
+      (p.refunds || []).forEach(r => { refundMap[r.orderItemId] = parseFloat(r.refundQty) || 0; });
+      const nextItems = [];
+      (o.items || []).forEach(it => {
+        const curQ = Number(it.Quantity || it.Qty || 0);
+        const rQ = Math.min(curQ, Math.max(0, refundMap[it.OrderItemID] || 0));
+        const remQ = Number((curQ - rQ).toFixed(4));
+        if (remQ > 0.0001) {
+          nextItems.push({ ...it, Quantity: remQ, Qty: remQ });
+        }
+      });
+      if (!nextItems.length) {
+        state.orders = state.orders.filter(x => x.OrderID !== o.OrderID);
+        if (o.TableID) setTableStatus(o.TableID, 'Available');
+      } else {
+        o.items = nextItems;
+        const newSub = nextItems.reduce((s, it) => s + Number(it.Quantity || 0) * Number(it.UnitPriceSnapshot || it.UnitPrice || 0), 0);
+        const isSenior = o.DiscountType === 'Senior/PWD';
+        const oldSub = Number(o.Subtotal || 0);
+        const manualPct = (!isSenior && oldSub > 0 && Number(o.Discount || 0) > 0) ? Math.min(50, (Number(o.Discount || 0) / oldSub) * 100) : 0;
+        const t = computeTotals(newSub, isSenior, manualPct);
+        o.Subtotal = t.subtotal;
+        o.Discount = t.discount;
+        o.LessVat = t.lessVat;
+        o.VatableSales = t.vatableSales;
+        o.VatExemptSales = t.vatExemptSales;
+        o.Tax = t.tax;
+        o.ServiceCharge = t.srv;
+        o.GrandTotal = t.total;
+        if (o.PaymentStatus === 'PAID') o.AmountPaid = Math.min(Number(o.AmountPaid || t.total), t.total);
+      }
     }
   } catch (e) {}
 }
 
 function applyQueueToState() { state.queue.forEach(applyOptimistic); }
 
+function persistLocalSnapshot() {
+  Store.set('poll', {
+    tables: state.tables,
+    orders: state.orders,
+    stats: state.stats,
+    version: state.version
+  });
+}
+
 function enqueue(item) {
-  state.queue.push(item); applyOptimistic(item); persistQueue(); updateSyncIndicator(false);
+  state.queue.push(item);
+  applyOptimistic(item);
+  persistQueue();
+  persistLocalSnapshot();
+  updateSyncIndicator(false);
   if (!navigator.onLine) showOffline();
   renderCurrentView();
 }
 
 async function runAction(fn, args, id, label) {
-  const item = { id: id || uuid(), fn: fn, args: args, ts: Date.now(), label: label || fn };
+  const item = {
+    id: id || uuid(),
+    fn: fn,
+    args: args,
+    branchId: state.activeBranchId || (state.user && state.user.branchId) || 'branch-main',
+    ts: Date.now(),
+    label: label || fn
+  };
   if (state.queue.length > 0 || !navigator.onLine) {
     enqueue(item);
     if (navigator.onLine) setTimeout(() => poll(true), 200);
@@ -3960,25 +4158,47 @@ async function runAction(fn, args, id, label) {
 
 async function flushQueue() {
   if (state.flushing || !state.token || !navigator.onLine || state.queue.length === 0) return;
-  state.flushing = true; let synced = 0;
+  state.flushing = true;
+  let synced = 0;
+  const savedBranchId = state.activeBranchId;
   try {
     while (state.queue.length) {
       const item = state.queue[0];
+      if (item.branchId) state.activeBranchId = item.branchId;
       try {
         const res = await callServerT(30000, item.fn, state.token, ...item.args);
-        state.queue.shift(); synced++; await persistQueue();
-        if (item.fn === 'createOrder' && res && res.orderNumber) toast(`Offline order synced as ${res.orderNumber}`, 'success');
+        state.queue.shift();
+        synced++;
+        await persistQueue();
+        if (item.fn === 'createOrder' && res && res.orderNumber) {
+          toast(`Offline order uploaded & synced (${res.orderNumber})`, 'success');
+        }
       } catch (err) {
         if (err.isNetwork) break;
-        state.queue.shift(); await persistQueue();
+        state.queue.shift();
+        await persistQueue();
         toast(`Could not sync "${item.label}": ${err.message}`, 'danger');
       }
     }
   } finally {
+    state.activeBranchId = savedBranchId;
     state.flushing = false;
-    if (synced > 0) state.version = null;
+    if (synced > 0) {
+      state.version = null;
+      toast(`All ${synced} offline transaction(s) uploaded to main database!`, 'success');
+    }
     updateSyncIndicator(state.queue.length === 0);
   }
+}
+
+async function syncNowManual() {
+  if (!navigator.onLine) {
+    return toast('Device is still offline. Data is safely queued and will upload automatically once internet returns.', 'warning');
+  }
+  if (!state.token) return;
+  showLoading('Uploading offline data to main database…');
+  await poll(true);
+  hideLoading();
 }
 
 /* ============================================================
@@ -3989,10 +4209,25 @@ async function handleLogin(e) {
   const btn = $('btnLoginSubmit');
   btn.disabled = true;
   btn.textContent = 'Signing in…';
+  const u = $('loginUsername').value.trim();
+  const p = $('loginPassword').value;
   try {
+    if (!navigator.onLine) {
+      const offlineHit = await verifyOfflineUserCredential(u, p);
+      if (offlineHit) {
+        state.user = offlineHit.user;
+        state.token = offlineHit.token;
+        state.activeBranchId = offlineHit.user.branchId || lsGet('pos_admin_branch') || 'branch-main';
+        lsSet('pos_auth', JSON.stringify({ token: state.token, user: state.user, offline: true }));
+        $('loginAlert').classList.add('d-none');
+        toast('Signed in using cached offline credentials.', 'warning');
+        await initSession();
+        return;
+      }
+      throw new Error('Offline mode: No cached credentials found for this user on this device. Connect to internet for first login.');
+    }
+
     initSb('');
-    const u = $('loginUsername').value.trim();
-    const p = $('loginPassword').value;
     const res = await callServer('loginUser', u, p);
     if (!res || !res.success) {
       $('loginAlert').textContent = (res && res.message) || 'Invalid username or password.';
@@ -4004,9 +4239,23 @@ async function handleLogin(e) {
     state.activeBranchId = res.user.branchId || lsGet('pos_admin_branch') || 'branch-main';
     initSb(state.token);
     lsSet('pos_auth', JSON.stringify({ token: res.token, user: res.user, expiresAt: res.expiresAt }));
+    await saveOfflineUserCredential(u, p, res.user, res.token);
     $('loginAlert').classList.add('d-none');
     await initSession();
   } catch (err) {
+    if (err.isNetwork || /failed to fetch/i.test(err.message)) {
+      const offlineHit = await verifyOfflineUserCredential(u, p);
+      if (offlineHit) {
+        state.user = offlineHit.user;
+        state.token = offlineHit.token;
+        state.activeBranchId = offlineHit.user.branchId || lsGet('pos_admin_branch') || 'branch-main';
+        lsSet('pos_auth', JSON.stringify({ token: state.token, user: state.user, offline: true }));
+        $('loginAlert').classList.add('d-none');
+        toast('Server unreachable — signed in offline. Transactions will sync automatically.', 'warning');
+        await initSession();
+        return;
+      }
+    }
     const msg = /failed to fetch/i.test(err.message)
       ? 'Cannot reach database server. Please check your internet connection or DB Config.'
       : err.message;
@@ -4103,8 +4352,12 @@ async function resumeSession() {
     if (!hasValidSupabaseCredentials()) return false;
     initSb(auth.token);
     if (navigator.onLine) {
-      const v = await callServerT(15000, 'heartbeat', auth.token);
-      if (!v || !v.valid) return false;
+      try {
+        const v = await callServerT(15000, 'heartbeat', auth.token);
+        if (!v || !v.valid) return false;
+      } catch (netErr) {
+        if (!netErr.isNetwork) return false;
+      }
     }
     state.token = auth.token;
     state.user = auth.user;
@@ -4117,13 +4370,19 @@ async function initSession() {
   $('loginScreen').style.display = 'none';
   $('appLayout').style.display = 'block';
   $('userDisplayName').textContent = `${state.user.fullName} (${state.user.role})`;
+  applyDesktopSidebarState(lsGet('pos_sidebar_collapsed') === '1');
 
   await restoreCache();
   applyRoleNav();
   const allowed = allowedViews();
   switchView(allowed[0] || 'counter');
-  await loadBootstrap();
-  startRealtime();
+  if (navigator.onLine) {
+    await loadBootstrap();
+    startRealtime();
+  } else {
+    updateSyncIndicator(false);
+    showOffline();
+  }
   startPolling();
 }
 
@@ -4334,16 +4593,35 @@ document.addEventListener('visibilitychange', () => {
     poll(true);
   }
 });
-window.addEventListener('online', () => { if (!state.token) return; updateSyncIndicator(false); startRealtime(); poll(true); });
+window.addEventListener('online', async () => {
+  if (!state.token) return;
+  toast('Network restored — uploading & syncing offline data…', 'info');
+  updateSyncIndicator(false);
+  try {
+    initSb(state.token);
+    await loadBootstrap();
+    startRealtime();
+    await poll(true);
+  } catch (e) {
+    poll(true);
+  }
+});
 window.addEventListener('offline', () => { updateSyncIndicator(false); if (state.token) showOffline(); });
 
 function updateSyncIndicator(ok) {
   const el = $('syncStatus');
+  const qLen = state.queue.length;
+  const syncBtn = $('btnSyncNow');
+  const syncCnt = $('syncQueueCount');
+  if (syncBtn && syncCnt) {
+    syncCnt.textContent = qLen;
+    syncBtn.classList.toggle('d-none', qLen === 0);
+  }
   if (!el) return;
-  const q = state.queue.length ? ` · ${state.queue.length} queued` : '';
+  const q = qLen ? ` · ${qLen} queued` : '';
   if (!ok || !navigator.onLine) {
     el.innerHTML = navigator.onLine
-      ? `<i class="fa-solid fa-triangle-exclamation text-warning me-1"></i>Retrying…${q}`
+      ? `<i class="fa-solid fa-triangle-exclamation text-warning me-1"></i>Syncing…${q}`
       : `<i class="fa-solid fa-triangle-exclamation text-warning me-1"></i>Offline${q}`;
     return;
   }
@@ -4354,7 +4632,7 @@ function updateSyncIndicator(ok) {
 
 function showOffline() {
   const q = state.queue.length;
-  $('offlineBanner').innerHTML = `<i class="fa-solid fa-wifi me-2"></i>Offline — reconnecting…${q ? ` ${q} change(s) saved on this device` : ''}`;
+  $('offlineBanner').innerHTML = `<i class="fa-solid fa-wifi me-2"></i>Offline Mode — All orders &amp; payments are saved locally and will auto-upload when internet returns.${q ? ` (${q} pending upload)` : ''}`;
   $('offlineBanner').style.display = 'block';
 }
 function hideOffline() { $('offlineBanner').style.display = 'none'; }
@@ -4586,9 +4864,11 @@ async function submitTableMerge() {
   const tgtT = (window._mergeActiveTables || []).find(t => t.tableId === tgtId);
   if (!(await posConfirm(`Merge all items from ${srcT ? srcT.tableNumber : 'Source'} into ${tgtT ? tgtT.tableNumber : 'Target'}?`, 'Merge Tables'))) return;
 
+  const srcOrder = state.orders.find(o => o.TableID === srcId);
+  const tgtOrder = state.orders.find(o => o.TableID === tgtId);
   try {
     showLoading('Merging tables…');
-    const r = await runAction('mergeTableOrders', [srcId, tgtId], null, 'Merge tables');
+    const r = await runAction('mergeTableOrders', [srcId, tgtId, srcOrder?.OrderID || '', tgtOrder?.OrderID || ''], null, 'Merge tables');
     showDone(r.queued ? 'Saved offline — will sync' : (r.res.message || 'Tables merged!'), () => {
       hideModal('mergeTablesModal');
       if (!r.queued) poll(true);
@@ -5025,9 +5305,13 @@ async function submitOrder() {
   const id = uuid();
   const payload = {
     clientId: id,
+    offlineOrderNumber: 'ORD-' + Date.now().toString().slice(-6),
+    createdAt: new Date().toISOString(),
+    waiterId: state.user?.userId || null,
+    waiterName: state.user?.fullName || 'Staff',
     tableId,
     tableNumber: tbl ? tbl.TableNumber : 'Takeout',
-    items: validItems,
+    items: validItems.map(i => ({ ...i, orderItemId: uuid() })),
     subtotal
   };
 
@@ -5367,17 +5651,59 @@ async function submitCounterItemRefund() {
 
   try {
     showLoading('Processing item refund…');
-    const res = await callServer('refundOrderItems', state.token, {
+    const r = await runAction('refundOrderItems', [{
       orderId: o.OrderID,
       refunds,
       reason,
       fullVoid: false,
       refundDestination,
       approverName: `${approver.FullName} (${approver.Role})`
-    });
-    showDone(res.message || 'Item refund processed!', () => {
+    }], null, `Item refund (${o.OrderNumber})`);
+    showDone(r.queued ? 'Refund saved offline — will sync' : (r.res.message || 'Item refund processed!'), () => {
       hideModal('counterEditOrderModal');
-      poll(true);
+      if (!r.queued) poll(true);
+    });
+  } catch (err) {
+    hideLoading();
+    toast(err.message, 'danger');
+  }
+}
+
+async function submitFullOrderRefund() {
+  if (!isManagerOrAdmin()) return toast('Manager or Admin access required.', 'danger');
+  const o = window._editingRefundOrder;
+  if (!o) return;
+
+  const reason = ($('editRefundReason').value || '').trim();
+  if (!reason) {
+    $('editRefundReason').focus();
+    return toast('Please enter a reason before voiding the entire order.', 'warning');
+  }
+
+  const hybridInfo = o.PaymentStatus === 'PAID' ? parseHybridBreakdown(o) : null;
+  const refundDestination = hybridInfo
+    ? ($('editRefundDestinationSelect')?.value || 'Cash')
+    : (o.PaymentStatus === 'PAID' ? (o.PaymentMethod || 'Cash') : '');
+
+  const approver = await verifyManagerOrAdminPin(`VOID entire order ${o.OrderNumber} (${curr()}${Number(o.GrandTotal || 0).toFixed(2)})`);
+  if (!approver) return;
+
+  const destPrompt = refundDestination ? `\nRefund Return Destination: ${refundDestination}` : '';
+  if (!(await posConfirm(`VOID & REFUND ENTIRE ORDER ${o.OrderNumber} (${curr()}${Number(o.GrandTotal || 0).toFixed(2)})?\nApproved by: ${approver.FullName} (${approver.Role})${destPrompt}\nReason: ${reason}`, 'Void Entire Order'))) return;
+
+  try {
+    showLoading('Voiding & refunding order…');
+    const r = await runAction('refundOrderItems', [{
+      orderId: o.OrderID,
+      refunds: [],
+      reason,
+      fullVoid: true,
+      refundDestination,
+      approverName: `${approver.FullName} (${approver.Role})`
+    }], null, `Void order (${o.OrderNumber})`);
+    showDone(r.queued ? 'Void saved offline — will sync' : (r.res.message || 'Order voided & refunded!'), () => {
+      hideModal('counterEditOrderModal');
+      if (!r.queued) poll(true);
     });
   } catch (err) {
     hideLoading();
