@@ -1,0 +1,1822 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="mobile-web-app-capable" content="yes">
+  <title>Tuna Choice POS</title>
+  <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css" rel="stylesheet">
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <!-- Optional git-ignored config.js for pre-configuring Supabase URL & Anon Key -->
+  <script src="config.js" onerror="window.POS_CONFIG = window.POS_CONFIG || {};"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <link href="styles.css" rel="stylesheet">
+</head>
+<body>
+
+<div id="loadingOverlay">
+  <div id="loadingSpinner" class="spinner-border text-warning mb-3" style="width:3rem;height:3rem;"></div>
+  <div id="doneIcon" class="done-checkmark mb-2" style="display:none;"><i class="fa-solid fa-circle-check"></i></div>
+  <h4 id="overlayText" class="fw-bold">Processing...</h4>
+</div>
+
+<div class="toast-container" id="toastContainer"></div>
+<div class="offline-banner" id="offlineBanner"><i class="fa-solid fa-wifi me-2"></i>Offline — reconnecting…</div>
+
+<!-- LOGIN SCREEN -->
+<div id="loginScreen" class="login-bg">
+  <div class="card card-pos p-4" style="width: 100%; max-width: 400px;">
+    <div class="text-center mb-3">
+      <i class="fa-solid fa-utensils fa-3x text-warning mb-2"></i>
+      <h3 class="fw-bold">Tuna Choice POS</h3>
+      <p class="text-muted small">Sign in to continue</p>
+    </div>
+    <div id="loginAlert" class="alert alert-danger d-none"></div>
+    <form onsubmit="handleLogin(event)">
+      <div class="mb-3">
+        <label class="form-label fw-semibold">Username</label>
+        <input type="text" id="loginUsername" class="form-control" required autocomplete="username" autofocus>
+      </div>
+      <div class="mb-2">
+        <label class="form-label fw-semibold">Password</label>
+        <input type="password" id="loginPassword" class="form-control" required autocomplete="current-password">
+      </div>
+      <div class="d-flex justify-content-between align-items-center mb-3">
+        <button type="button" class="btn btn-link btn-sm text-decoration-none p-0 text-secondary" onclick="promptDbConfigSecurity()">
+          <i class="fa-solid fa-database me-1"></i>DB Config
+        </button>
+        <button type="button" class="btn btn-link btn-sm text-decoration-none p-0 fw-semibold" onclick="openForgotPasswordModal()">
+          <i class="fa-solid fa-key me-1"></i>Reset Password
+        </button>
+      </div>
+      <button type="submit" id="btnLoginSubmit" class="btn btn-warning w-100 fw-bold py-2">Sign In</button>
+    </form>
+    <div class="border-top mt-3 pt-2 text-center">
+      <div class="text-muted small">&copy; Jorish Mark Fernandez</div>
+      <div class="text-muted" style="font-size: 0.72rem;" id="loginVersion"></div>
+    </div>
+  </div>
+</div>
+
+<!-- MAIN APP LAYOUT -->
+<div id="appLayout" style="display:none;">
+  <nav class="navbar navbar-expand-lg navbar-dark bg-dark sticky-top">
+    <div class="container-fluid">
+      <a class="navbar-brand" href="#"><i class="fa-solid fa-utensils me-2"></i><span id="brandName">Tuna Choice POS</span></a>
+      <div class="ms-auto d-flex align-items-center gap-2 gap-md-3 text-light">
+        <button type="button" class="btn btn-warning btn-sm fw-bold" id="btnTopPosOrder" onclick="openOrderModal()" title="Open Full-Screen POS New Order">
+          <i class="fa-solid fa-cash-register me-1"></i><span>POS</span>
+        </button>
+        <div id="branchSwitcherWrap" class="d-flex align-items-center gap-1"></div>
+        <span class="sync-indicator d-none d-sm-inline" id="syncStatus"><i class="fa-solid fa-bolt text-warning me-1"></i>Connecting Realtime…</span>
+        <button type="button" class="btn btn-warning btn-sm fw-bold d-none" id="btnSyncNow" onclick="syncNowManual()" title="Upload &amp; sync offline transactions">
+          <i class="fa-solid fa-cloud-arrow-up me-1"></i>Sync (<span id="syncQueueCount">0</span>)
+        </button>
+
+        <button class="btn btn-outline-warning btn-sm fw-bold" onclick="openHelpModal()">
+          <i class="fa-solid fa-circle-question me-1"></i><span class="d-none d-sm-inline">Help &amp; Guide</span>
+        </button>
+
+        <div class="dropdown">
+          <button class="btn btn-outline-light btn-sm dropdown-toggle" data-bs-toggle="dropdown">
+            <i class="fa-solid fa-user me-1"></i><span id="userDisplayName"></span>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="#" onclick="openChangePasswordModal();return false;"><i class="fa-solid fa-key me-2"></i>Change Password</a></li>
+            <li><a class="dropdown-item" href="#" onclick="promptDbConfigSecurity();return false;"><i class="fa-solid fa-database me-2"></i>Database Connection</a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item text-danger" href="#" onclick="logout();return false;"><i class="fa-solid fa-right-from-bracket me-2"></i>Logout</a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </nav>
+
+  <div class="container-fluid">
+    <div class="row main-shell-row">
+      <!-- Desktop Sidebar -->
+      <div class="col-md-2 d-none d-md-block sidebar" id="desktopSidebar">
+        <div class="nav-section-title nav-section-header d-flex align-items-center justify-content-between">
+          <span class="nav-section-label">Operations</span>
+          <button type="button" class="btn btn-sm btn-link text-secondary p-0 lh-1" id="sidebarToggleBtn" onclick="toggleDesktopSidebar()" title="Collapse sidebar">
+            <i class="fa-solid fa-angles-left" id="sidebarToggleIcon"></i>
+          </button>
+        </div>
+        <div class="nav flex-column navMenu">
+          <a href="#" class="nav-link" data-view="waiter" title="Dashboard"><i class="fa-solid fa-gauge-high me-2"></i><span class="nav-link-text">Dashboard</span></a>
+          <a href="#" class="nav-link" data-view="counter" title="Counter"><i class="fa-solid fa-receipt me-2"></i><span class="nav-link-text">Counter</span></a>
+          <a href="#" class="nav-link" data-view="kitchen" title="Kitchen"><i class="fa-solid fa-fire me-2"></i><span class="nav-link-text">Kitchen</span></a>
+          <div class="nav-section-title nav-section-header"><span class="nav-section-label">Admin</span></div>
+          <a href="#" class="nav-link" data-view="admin" title="Admin Setting"><i class="fa-solid fa-sliders me-2"></i><span class="nav-link-text">Admin Setting</span></a>
+          <a href="#" class="nav-link" data-view="live-report" title="Live Report"><i class="fa-solid fa-chart-line me-2"></i><span class="nav-link-text">Live Report</span></a>
+        </div>
+      </div>
+
+      <!-- Main View Container -->
+      <div class="col-md-10 p-3 p-md-4 main-content-area">
+
+        <!-- DASHBOARD -->
+        <div id="view-waiter" class="spa-view" style="display:none;">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h3 class="fw-bold mb-0"><i class="fa-solid fa-gauge-high text-warning me-2"></i>Dashboard</h3>
+            <div class="d-flex gap-2 align-items-center">
+              <div class="btn-group" role="group" aria-label="Order view">
+                <button type="button" class="btn btn-outline-secondary" id="btnDashGrid" onclick="setDashboardView('grid')" title="Card view (Grid)">
+                  <i class="fa-solid fa-table-cells-large me-1"></i><span class="d-none d-sm-inline">Grid</span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" id="btnDashList" onclick="setDashboardView('list')" title="List view">
+                  <i class="fa-solid fa-list me-1"></i><span class="d-none d-sm-inline">List</span>
+                </button>
+              </div>
+              <button class="btn btn-outline-dark fw-bold" onclick="openMergeModal()">
+                <i class="fa-solid fa-object-group me-1"></i>Merge Tables
+              </button>
+              <button class="btn btn-primary" onclick="openOrderModal()">
+                <i class="fa-solid fa-plus me-1"></i>New Order
+              </button>
+            </div>
+          </div>
+          <div class="row g-2 g-md-3 mb-4" id="tableGrid"></div>
+          <div class="card card-pos p-3 mb-4">
+            <h5 class="mb-3">Active Orders</h5>
+            <div class="row g-2 g-md-3 d-none" id="waiterOrdersGrid"></div>
+            <div class="table-responsive" id="waiterOrdersListWrap">
+              <table class="table table-hover align-middle mb-0">
+                <thead>
+                  <tr><th>Order #</th><th>Date &amp; Time</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Items</th><th>Total</th><th>Status</th><th>ETA</th><th>Action</th></tr>
+                </thead>
+                <tbody id="waiterOrdersBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card card-pos p-3">
+            <div class="d-flex justify-content-between align-items-center mb-3">
+              <h5 class="mb-0"><i class="fa-solid fa-circle-check text-success me-2"></i>Complete Orders</h5>
+              <span class="badge bg-success" id="completeOrdersCount">0</span>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead>
+                  <tr><th>Order #</th><th>Date &amp; Time</th><th>Table</th><th>Customer</th><th>Waiter</th><th>Items</th><th>Total</th><th>Status</th><th>ETA</th><th>Action</th></tr>
+                </thead>
+                <tbody id="completeOrdersBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- COUNTER VIEW -->
+        <div id="view-counter" class="spa-view" style="display:none;">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h3 class="fw-bold mb-0"><i class="fa-solid fa-receipt text-primary me-2"></i>Counter</h3>
+            <div class="d-flex gap-2 align-items-center">
+              <div class="btn-group" role="group" aria-label="Ticket view">
+                <button type="button" class="btn btn-outline-secondary" id="btnCounterGrid" onclick="setCounterView('grid')" title="Card view (Grid)">
+                  <i class="fa-solid fa-table-cells-large me-1"></i><span class="d-none d-sm-inline">Grid</span>
+                </button>
+                <button type="button" class="btn btn-outline-secondary" id="btnCounterList" onclick="setCounterView('list')" title="List view">
+                  <i class="fa-solid fa-list me-1"></i><span class="d-none d-sm-inline">List</span>
+                </button>
+              </div>
+              <button class="btn btn-primary" onclick="openOrderModal()">
+                <i class="fa-solid fa-plus me-1"></i>New Order
+              </button>
+            </div>
+          </div>
+          <div class="row g-2 g-md-3 mb-4" id="counterStats"></div>
+          <div class="row g-2 g-md-3 mb-4" id="counterQueue"></div>
+
+          <!-- COUNTER ORDER LIST TABLE -->
+          <div class="card card-pos p-3">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+              <div>
+                <h5 class="mb-0 fw-bold"><i class="fa-solid fa-list-check text-primary me-2"></i>Counter Order List</h5>
+                <small class="text-muted">View all active/recent branch orders. Managers &amp; Admins can edit orders or refund unserved/unavailable items (requires Manager/Admin PIN).</small>
+              </div>
+              <div class="d-flex flex-wrap align-items-center gap-2">
+                <div class="input-group input-group-sm" style="width: 210px;">
+                  <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
+                  <input type="text" class="form-control" id="counterOrderSearch" placeholder="Filter Order #…" oninput="renderCounterOrderListTable()">
+                </div>
+                <span class="badge bg-dark" id="counterOrderListCount">0 orders</span>
+              </div>
+            </div>
+            <div class="table-responsive">
+              <table class="table table-hover align-middle mb-0">
+                <thead>
+                  <tr>
+                    <th>Order #</th>
+                    <th>Table</th>
+                    <th>Customer</th>
+                    <th>Server</th>
+                    <th>Items</th>
+                    <th>Total</th>
+                    <th>Order Status</th>
+                    <th>Payment</th>
+                    <th class="text-end">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="counterOrdersTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- KITCHEN VIEW -->
+        <div id="view-kitchen" class="spa-view" style="display:none;">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <h3 class="fw-bold mb-0"><i class="fa-solid fa-fire text-danger me-2"></i>Kitchen Display System</h3>
+            <span class="badge bg-danger fs-6" id="kdsPendingCount">0</span>
+          </div>
+          <div class="row g-2 g-md-3" id="kdsGrid"></div>
+        </div>
+
+        <!-- ADMIN SETTING VIEW -->
+        <div id="view-admin" class="spa-view" style="display:none;">
+          <h3 class="fw-bold mb-3"><i class="fa-solid fa-sliders text-secondary me-2"></i>Admin Setting</h3>
+          <div class="row g-2 g-md-3 mb-4">
+            <div class="col-6 col-md-3"><div class="stat-card bg-primary"><h6>Total Sales</h6><h3 id="statSales">₱0.00</h3></div></div>
+            <div class="col-6 col-md-3"><div class="stat-card bg-success"><h6>Total Orders</h6><h3 id="statOrders">0</h3></div></div>
+            <div class="col-6 col-md-3"><div class="stat-card bg-warning"><h6>Avg Order Value</h6><h3 id="statAvg">₱0.00</h3></div></div>
+            <div class="col-6 col-md-3"><div class="stat-card bg-info"><h6>Tax Collected</h6><h3 id="statTax">₱0.00</h3></div></div>
+          </div>
+
+          <div class="overflow-x-auto mb-3">
+            <ul class="nav nav-tabs flex-nowrap" role="tablist">
+              <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tabSettings">Settings</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabBranches" id="adminBranchesTabBtn">Branches</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabMenu">Menu</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabTables">Tables</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabCategories">Categories</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabUsers">Users</button></li>
+              <li class="nav-item" id="adminLogsTabItem"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabLogs" id="adminLogsTabBtn">Activity Log</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabReports">Reports</button></li>
+              <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tabEOD">End of Day &amp; Maintenance</button></li>
+            </ul>
+          </div>
+
+          <div class="tab-content">
+            <!-- SETTINGS TAB -->
+            <div class="tab-pane fade show active" id="tabSettings">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <span class="badge bg-dark" id="settingsBranchBadge">Current Branch Settings</span>
+                  <span class="small text-muted">Settings apply to the active branch</span>
+                </div>
+                <form onsubmit="saveSettings(event)">
+                  <div class="row g-3">
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">Restaurant Name</label>
+                      <input class="form-control" id="cfgRestaurantName" required>
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label small fw-semibold">Tax Rate (%)</label>
+                      <div class="input-group">
+                        <div class="input-group-text">
+                          <input class="form-check-input mt-0" type="checkbox" id="cfgEnableTax" title="Enable Tax">
+                        </div>
+                        <input type="number" step="0.1" class="form-control" id="cfgTaxRate" placeholder="12">
+                      </div>
+                    </div>
+                    <div class="col-md-3">
+                      <label class="form-label small fw-semibold">Service Charge (%)</label>
+                      <div class="input-group">
+                        <div class="input-group-text">
+                          <input class="form-check-input mt-0" type="checkbox" id="cfgEnableServiceCharge" title="Enable Service Charge">
+                        </div>
+                        <input type="number" step="0.1" class="form-control" id="cfgServiceCharge" placeholder="5">
+                      </div>
+                    </div>
+                    <div class="col-md-2">
+                      <label class="form-label small fw-semibold">Currency</label>
+                      <input class="form-control" id="cfgCurrency" required>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">Timezone</label>
+                      <input class="form-control" id="cfgTimezone">
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">Ordering Mode</label>
+                      <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="cfgDisableKds" onclick="onToggleDisableKds(this)">
+                        <label class="form-check-label small fw-semibold" for="cfgDisableKds">Disable Kitchen Display System</label>
+                      </div>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">End of Day / Z-Reading Mode</label>
+                      <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="cfgManualClosePos" onchange="onToggleManualClosePos(this)">
+                        <label class="form-check-label small fw-semibold" for="cfgManualClosePos">Manual Close POS / Z-Reading</label>
+                      </div>
+                      <div class="form-text text-muted" style="font-size:0.72rem;" id="cfgManualClosePosHelp">If OFF, POS automatically closes &amp; archives Z-Reading at 12:00 Midnight.</div>
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">Receipt Footer</label>
+                      <input class="form-control" id="cfgReceiptFooter">
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">Senior Citizen / PWD Discount (%)</label>
+                      <input type="number" step="0.1" min="0" max="100" class="form-control" id="cfgSeniorPwdDiscount" placeholder="20">
+                    </div>
+                    <div class="col-md-4">
+                      <label class="form-label small fw-semibold">VAT Pricing (Philippines)</label>
+                      <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="cfgVatInclusive">
+                        <label class="form-check-label small fw-semibold" for="cfgVatInclusive">Menu prices already include VAT</label>
+                      </div>
+                    </div>
+                  </div>
+                  <div class="d-flex flex-wrap align-items-center gap-2 mt-3">
+                    <button class="btn btn-primary"><i class="fa-solid fa-floppy-disk me-1"></i>Save Settings</button>
+                    <div id="adminDbMaintenanceWrap" class="d-none d-flex flex-wrap gap-2 ms-md-auto">
+                      <input type="file" id="cfgRestoreDbFile" accept=".json,application/json" class="d-none" onchange="onRestoreDbFileSelected(this)">
+                      <button type="button" class="btn btn-outline-success fw-bold" onclick="triggerRestoreDatabase()">
+                        <i class="fa-solid fa-upload me-1"></i>Restore Database
+                      </button>
+                      <button type="button" class="btn btn-outline-danger fw-bold" onclick="triggerDbReset()">
+                        <i class="fa-solid fa-triangle-exclamation me-1"></i>Reset Database
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <!-- BRANCHES TAB -->
+            <div class="tab-pane fade" id="tabBranches">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h5 class="mb-0" id="cfgBranchFormTitle">Add / Edit Branch</h5>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="resetBranchForm()"><i class="fa-solid fa-rotate-left me-1"></i>Reset</button>
+                </div>
+                <p class="small text-muted mb-3">
+                  <i class="fa-solid fa-copy text-warning me-1"></i>Adding a new branch automatically copies Settings, Menu, and Tables from the <strong>Main Branch</strong>.
+                </p>
+                <form onsubmit="saveBranch(event)" class="row g-2 mb-4">
+                  <input type="hidden" id="cfgBranchId">
+                  <div class="col-md-4"><input class="form-control" id="cfgBranchName" placeholder="Branch Name (e.g. Gensan Highway)" required></div>
+                  <div class="col-md-3"><input class="form-control text-uppercase" id="cfgBranchCode" placeholder="Code (e.g. GENSAN-2)" required></div>
+                  <div class="col-md-3"><input class="form-control" id="cfgBranchAddress" placeholder="Address"></div>
+                  <div class="col-md-2"><button class="btn btn-warning fw-bold w-100">Save Branch</button></div>
+                </form>
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle">
+                    <thead><tr><th>Branch Name</th><th>Code</th><th>Address</th><th>Status</th><th class="text-end">Action</th></tr></thead>
+                    <tbody id="branchesTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- MENU TAB -->
+            <div class="tab-pane fade" id="tabMenu">
+              <div class="card card-pos p-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                  <h5 class="mb-0" id="cfgMenuFormTitle">Add / Edit Menu Item</h5>
+                  <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="exportMenuCsv()">
+                      <i class="fa-solid fa-file-arrow-down me-1"></i>Download CSV
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" onclick="openMenuCsvUploadModal()">
+                      <i class="fa-solid fa-file-arrow-up me-1"></i>Upload CSV
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetMenuForm()"><i class="fa-solid fa-rotate-left me-1"></i>Reset Form</button>
+                  </div>
+                </div>
+                <form onsubmit="saveMenuItem(event)" class="row g-3 mb-4">
+                  <input type="hidden" id="cfgMenuId">
+                  <input type="hidden" id="cfgMenuImageUrl">
+                  <div class="col-md-3">
+                    <label class="form-label small fw-semibold">Item Name</label>
+                    <input class="form-control" id="cfgMenuName" placeholder="e.g. Pork Sisig" required>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Category</label>
+                    <select class="form-select" id="cfgMenuCategory" required></select>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Price (₱)</label>
+                    <input type="number" step="0.01" min="0" class="form-control" id="cfgMenuPrice" placeholder="0.00" required>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Unit of Measure (UOM)</label>
+                    <select class="form-select" id="cfgMenuUom" required>
+                      <option value="Pcs">Pcs</option>
+                      <option value="Kg">Kg</option>
+                    </select>
+                  </div>
+                  <div class="col-md-1">
+                    <label class="form-label small fw-semibold">Station</label>
+                    <select class="form-select" id="cfgMenuStation" required>
+                      <option value="Kitchen">Kitchen</option>
+                      <option value="Grill">Grill</option>
+                      <option value="Fryer">Fryer</option>
+                      <option value="Drinks">Drinks / Bar</option>
+                      <option value="Desserts">Desserts</option>
+                    </select>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold">Branch Availability</label>
+                    <select class="form-select" id="cfgMenuAvailable">
+                      <option value="true">Available</option>
+                      <option value="false">Unavailable</option>
+                    </select>
+                  </div>
+                  <div class="col-md-8">
+                    <label class="form-label small fw-semibold">Upload Item Picture</label>
+                    <input type="file" id="cfgMenuImageFile" class="form-control" accept="image/*" onchange="previewMenuImage(this)">
+                  </div>
+                  <div class="col-md-4 d-flex align-items-center gap-3">
+                    <div id="cfgMenuPreviewBox" class="d-flex align-items-center gap-2">
+                      <img id="cfgMenuImagePreview" src="" class="img-preview-thumb d-none" alt="Preview">
+                      <span id="cfgMenuNoImgText" class="text-muted small">No image uploaded</span>
+                    </div>
+                  </div>
+                  <div class="col-12 d-flex flex-wrap justify-content-end gap-2">
+                    <button type="button" id="btnTransferMenuItem" class="btn btn-outline-primary fw-bold px-3" onclick="openTransferMenuItemModal()">
+                      <i class="fa-solid fa-share-from-square me-1"></i>Transfer Menu Item
+                    </button>
+                    <button type="submit" class="btn btn-warning fw-bold px-4"><i class="fa-solid fa-floppy-disk me-1"></i>Save Menu Item</button>
+                  </div>
+                </form>
+
+                <div class="border-top pt-3 mb-2 d-flex flex-wrap justify-content-between align-items-center gap-2">
+                  <div class="d-flex align-items-center gap-2">
+                    <h6 class="text-muted mb-0">Existing Menu Items (Current Branch)</h6>
+                    <span class="badge bg-secondary" id="adminMenuCountBadge">0 items</span>
+                  </div>
+                  <div class="d-flex flex-wrap gap-2 align-items-center">
+                    <div class="input-group input-group-sm" style="width: 210px;">
+                      <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
+                      <input type="text" class="form-control" id="adminMenuSearch" placeholder="Search item or station…" oninput="renderAdminMenuTable()">
+                    </div>
+                    <select class="form-select form-select-sm" id="adminMenuCatFilter" style="width: 170px;" onchange="renderAdminMenuTable()">
+                      <option value="ALL">All Categories</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle">
+                    <thead>
+                      <tr>
+                        <th>Image</th>
+                        <th>Name</th>
+                        <th>Category</th>
+                        <th>Price</th>
+                        <th>UOM</th>
+                        <th>Station</th>
+                        <th>Status</th>
+                        <th class="text-end">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="menuTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- TABLES TAB -->
+            <div class="tab-pane fade" id="tabTables">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <h5 class="mb-0" id="cfgTableFormTitle">Add / Edit Table</h5>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="resetTableForm()">
+                    <i class="fa-solid fa-rotate-left me-1"></i>Reset Form
+                  </button>
+                </div>
+                <form onsubmit="saveTable(event)" class="row g-2 mb-4">
+                  <input type="hidden" id="cfgTableId">
+                  <div class="col-md-5"><input class="form-control" id="cfgTableName" placeholder="Table Name (e.g. Table 9 or VIP 1)" required></div>
+                  <div class="col-md-3"><input type="number" class="form-control" id="cfgTableCapacity" placeholder="Capacity" value="4" min="1" required></div>
+                  <div class="col-md-4"><button class="btn btn-success w-100 fw-bold" id="cfgTableSubmitBtn"><i class="fa-solid fa-floppy-disk me-1"></i>Save Table</button></div>
+                </form>
+                <h6 class="text-muted border-top pt-3">Existing Tables (Current Branch)</h6>
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle">
+                    <thead><tr><th>Table</th><th>Capacity</th><th>Status</th><th class="text-end">Actions</th></tr></thead>
+                    <tbody id="tablesTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- CATEGORIES TAB -->
+            <div class="tab-pane fade" id="tabCategories">
+              <div class="card card-pos p-3 mb-3">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                  <h5 class="mb-0"><i class="fa-solid fa-layer-group text-info me-2"></i>Add / Manage Categories</h5>
+                  <div class="d-flex flex-wrap gap-2">
+                    <input type="file" id="cfgCategoryCsvUpload" accept=".csv,text/csv" class="d-none" onchange="importCategoryCsv(this)">
+                    <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="exportCategoryCsv()">
+                      <i class="fa-solid fa-file-arrow-down me-1"></i>Download CSV
+                    </button>
+                    <button type="button" class="btn btn-sm btn-outline-primary fw-semibold" onclick="$('cfgCategoryCsvUpload').click()">
+                      <i class="fa-solid fa-file-arrow-up me-1"></i>Upload CSV
+                    </button>
+                  </div>
+                </div>
+                <form onsubmit="saveCategory(event)" class="row g-2 mb-3">
+                  <div class="col-md-5"><input class="form-control" id="cfgCatName" placeholder="Category Name" required></div>
+                  <div class="col-md-4"><input class="form-control" id="cfgCatDesc" placeholder="Description"></div>
+                  <div class="col-md-3"><button class="btn btn-info text-white w-100 fw-bold"><i class="fa-solid fa-plus me-1"></i>Save Category</button></div>
+                </form>
+                <div id="categoriesList"></div>
+              </div>
+
+              <div class="row g-3">
+                <!-- CUSTOM UNITS OF MEASURE (UOM) -->
+                <div class="col-md-6">
+                  <div class="card card-pos p-3 h-100">
+                    <h6 class="fw-bold mb-1"><i class="fa-solid fa-scale-balanced text-primary me-2"></i>Units of Measure (UOM)</h6>
+                    <p class="small text-muted mb-3">Add custom units (e.g. Box, Tray, Pack, Liter, Serving) for Menu items.</p>
+                    <form onsubmit="addCustomUom(event)" class="input-group mb-3">
+                      <input type="text" class="form-control" id="cfgNewUomName" placeholder="New UOM (e.g. Box, Pack, Tray)" required>
+                      <button type="submit" class="btn btn-primary fw-bold"><i class="fa-solid fa-plus me-1"></i>Add UOM</button>
+                    </form>
+                    <div id="uomListContainer"></div>
+                  </div>
+                </div>
+
+                <!-- CUSTOM KITCHEN STATIONS -->
+                <div class="col-md-6">
+                  <div class="card card-pos p-3 h-100">
+                    <h6 class="fw-bold mb-1"><i class="fa-solid fa-fire-burner text-warning me-2"></i>Preparation Stations</h6>
+                    <p class="small text-muted mb-3">Add custom prep stations (e.g. Sushi Bar, Prep, Pastry) for Menu &amp; KDS tickets.</p>
+                    <form onsubmit="addCustomStation(event)" class="input-group mb-3">
+                      <input type="text" class="form-control" id="cfgNewStationName" placeholder="New Station (e.g. Sushi Bar, Pastry)" required>
+                      <button type="submit" class="btn btn-warning fw-bold"><i class="fa-solid fa-plus me-1"></i>Add Station</button>
+                    </form>
+                    <div id="stationListContainer"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- USERS TAB -->
+            <div class="tab-pane fade" id="tabUsers">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <h5 class="mb-0" id="cfgUserFormTitle">Add / Edit User</h5>
+                  <button type="button" class="btn btn-sm btn-outline-secondary" onclick="resetUserForm()">
+                    <i class="fa-solid fa-rotate-left me-1"></i>Reset Form
+                  </button>
+                </div>
+                <form onsubmit="saveUser(event)" class="row g-2 mb-4 align-items-end">
+                  <input type="hidden" id="cfgUserId">
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Full Name</label>
+                    <input class="form-control" id="cfgUserFullName" placeholder="Full Name" required>
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Username</label>
+                    <input class="form-control" id="cfgUserUsername" placeholder="Username" required>
+                  </div>
+                  <div class="col-md-2 d-none" id="cfgUserEmailWrap">
+                    <label class="form-label small fw-semibold mb-1">Recovery Email</label>
+                    <input type="email" class="form-control" id="cfgUserEmail" placeholder="Recovery Email">
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Password</label>
+                    <input type="password" class="form-control" id="cfgUserPassword" placeholder="Password">
+                  </div>
+                  <div class="col-md-1">
+                    <label class="form-label small fw-semibold mb-1">Role</label>
+                    <select class="form-select" id="cfgUserRole" onchange="onCfgUserRoleChange()"></select>
+                  </div>
+                  <div class="col-md-2 d-none" id="cfgUserPinWrap">
+                    <label class="form-label small fw-semibold mb-1 text-warning-emphasis"><i class="fa-solid fa-key me-1"></i>Approval PIN</label>
+                    <input type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" class="form-control" id="cfgUserPin" placeholder="4-6 digit PIN" autocomplete="new-password">
+                  </div>
+                  <div class="col-md-2">
+                    <label class="form-label small fw-semibold mb-1">Branch</label>
+                    <select class="form-select" id="cfgUserBranch"></select>
+                  </div>
+                  <div class="col-md-1">
+                    <button class="btn btn-primary w-100 fw-bold">Save</button>
+                  </div>
+                </form>
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle">
+                    <thead>
+                      <tr>
+                        <th>Name</th>
+                        <th>Username</th>
+                        <th id="usersEmailColHeader" class="d-none">Email (Recovery)</th>
+                        <th>Role</th>
+                        <th>PIN</th>
+                        <th>Branch</th>
+                        <th>Active</th>
+                        <th>Last Login</th>
+                        <th class="text-end">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="usersTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- ACTIVITY LOG TAB (ADMIN ONLY) -->
+            <div class="tab-pane fade" id="tabLogs">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <h5 class="mb-0 fw-bold"><i class="fa-solid fa-clock-rotate-left text-primary me-2"></i>System Activity Log (Admin Only)</h5>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="loadActivityLogs()">Refresh Logs</button>
+                </div>
+                <div class="table-responsive" style="max-height: 500px; overflow:auto;">
+                  <table class="table table-sm">
+                    <thead><tr><th>Time</th><th>User</th><th>Action</th><th>Entity</th><th>Details</th></tr></thead>
+                    <tbody id="logsTableBody"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- SALES REPORT TAB -->
+            <div class="tab-pane fade" id="tabReports">
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                  <h5 class="mb-0"><i class="fa-solid fa-chart-line text-primary me-2"></i>Sales Report</h5>
+                  <span class="badge bg-secondary" id="reportScopeBadge">Current Branch</span>
+                </div>
+                <div class="row g-2 mb-2">
+                  <div class="col-6 col-md-3" id="reportScopeWrap">
+                    <label class="form-label small fw-semibold">Branch Scope</label>
+                    <select class="form-select" id="reportBranchScope" onchange="loadSalesReport()">
+                      <option value="ALL">All Branches (Consolidated)</option>
+                      <option value="CURRENT">Current Active Branch</option>
+                    </select>
+                  </div>
+                  <div class="col-6 col-md-3"><label class="form-label small fw-semibold">Start Date</label><input type="date" class="form-control" id="reportStart"></div>
+                  <div class="col-6 col-md-3"><label class="form-label small fw-semibold">End Date</label><input type="date" class="form-control" id="reportEnd"></div>
+                  <div class="col-12 col-md-3 d-flex align-items-end gap-2">
+                    <button class="btn btn-primary fw-bold flex-grow-1" onclick="loadSalesReport()"><i class="fa-solid fa-bolt me-1"></i>Generate</button>
+                    <button class="btn btn-outline-secondary" onclick="printSalesReport()" title="Print Sales Report"><i class="fa-solid fa-print"></i></button>
+                    <button class="btn btn-outline-secondary" onclick="exportSalesReportCsv()" title="Export CSV"><i class="fa-solid fa-file-csv me-1"></i>CSV</button>
+                  </div>
+                </div>
+                <div class="d-flex flex-wrap gap-1 mb-3">
+                  <button class="btn btn-sm btn-outline-secondary" onclick="setReportRange('today')">Today</button>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="setReportRange('7d')">Last 7 Days</button>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="setReportRange('month')">This Month</button>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="setReportRange('all')">All Time</button>
+                </div>
+                <div id="salesReportPrintArea">
+                  <div id="reportHeaderMeta" class="mb-3"></div>
+                  <div id="reportSummary" class="mb-3"></div>
+                  <div id="reportBranchComparison" class="mb-3"></div>
+                  <div id="reportPaymentMethods" class="mb-3"></div>
+                  <div id="reportTopItems" class="mb-3"></div>
+                  <div id="reportDiscountTaxBreakdown" class="mb-3"></div>
+                  <div id="reportCategoryStaffOrderType" class="mb-3"></div>
+                  <div id="reportHourly" class="mb-3"></div>
+                  <div id="reportDaily" class="mb-3"></div>
+                  <div id="reportOrders" class="mb-3"></div>
+                  <div id="reportRefunds" class="mb-3"></div>
+                  <div id="reportSignatures" class="mt-4 pt-3"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- END OF DAY & Z-READING TAB -->
+            <div class="tab-pane fade" id="tabEOD">
+              <div class="card card-pos p-3 mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                  <h5 class="mb-0"><i class="fa-solid fa-moon me-2"></i>End of Day Z-Reading Report &amp; Close POS</h5>
+                  <div class="d-flex align-items-center gap-2">
+                    <span class="badge bg-info text-dark" id="eodAutoCloseModeBadge" style="display:none;"><i class="fa-solid fa-clock me-1"></i>Auto-Close at 12:00 Midnight Enabled</span>
+                    <span class="badge bg-warning text-dark" id="eodOpenWarningBadge" style="display:none;"></span>
+                  </div>
+                </div>
+                <div class="row g-2 mb-3">
+                  <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold">Business Date</label>
+                    <input type="date" class="form-control" id="eodDate" onchange="syncEodDrawerInputs()">
+                  </div>
+                  <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold">Opening Cash Float</label>
+                    <div class="input-group">
+                      <span class="input-group-text" id="eodFloatCurrencyPrefix">₱</span>
+                      <input type="number" step="0.01" min="0" class="form-control" id="eodOpeningFloat" placeholder="0.00" oninput="onEodCashInputChange()">
+                    </div>
+                  </div>
+                  <div class="col-6 col-md-3">
+                    <label class="form-label small fw-semibold">Actual Cash Counted</label>
+                    <div class="input-group">
+                      <span class="input-group-text" id="eodActualCurrencyPrefix">₱</span>
+                      <input type="number" step="0.01" min="0" class="form-control fw-bold" id="eodActualCash" placeholder="0.00" oninput="onEodCashInputChange()">
+                      <button type="button" class="btn btn-outline-primary" data-bs-toggle="collapse" data-bs-target="#eodDenomCollapse" title="Count Bills &amp; Coins">
+                        <i class="fa-solid fa-calculator"></i>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="col-6 col-md-3 d-flex align-items-end gap-2">
+                    <button class="btn btn-primary fw-bold flex-grow-1" onclick="loadEODReport()">Generate</button>
+                    <button class="btn btn-outline-secondary" onclick="printEODReport()" title="Print Z-Reading"><i class="fa-solid fa-print"></i></button>
+                    <button class="btn btn-danger fw-bold" id="btnClosePosManual" onclick="closePOS()" title="Close POS for the Day"><i class="fa-solid fa-power-off me-1"></i>Close POS</button>
+                  </div>
+                </div>
+
+                <!-- COLLAPSIBLE CASH DRAWER DENOMINATION COUNTER -->
+                <div class="collapse mb-3" id="eodDenomCollapse">
+                  <div class="card bg-light border p-3">
+                    <div class="d-flex justify-content-between align-items-center mb-2">
+                      <h6 class="fw-bold mb-0"><i class="fa-solid fa-coins text-warning me-1"></i>Cash Drawer Denomination Counter (PHP Bills &amp; Coins)</h6>
+                      <button type="button" class="btn btn-sm btn-outline-secondary" onclick="clearEodDenominations()">Clear Counts</button>
+                    </div>
+                    <div class="row g-2" id="eodDenomGrid"></div>
+                    <div class="d-flex justify-content-between align-items-center border-top pt-2 mt-2">
+                      <span class="small text-muted">Automatically updates Actual Cash Counted above</span>
+                      <strong class="fs-6 text-primary">Total Counted: <span id="eodDenomTotalDisplay">₱0.00</span></strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="eodReport"></div>
+              </div>
+
+              <div class="card card-pos p-3 mb-4">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h6 class="fw-bold mb-0"><i class="fa-solid fa-clock-rotate-left text-primary me-2"></i>Recent Z-Reading Closings (Current Branch)</h6>
+                  <button class="btn btn-sm btn-outline-secondary" onclick="loadEodHistory()">Refresh</button>
+                </div>
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle mb-0">
+                    <thead>
+                      <tr>
+                        <th>Business Date</th>
+                        <th>Closed At</th>
+                        <th class="text-end">Total Sales</th>
+                        <th class="text-end">Discounts</th>
+                        <th class="text-end">VATable</th>
+                        <th class="text-end">VAT-Exempt</th>
+                        <th class="text-end">VAT</th>
+                        <th class="text-end">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody id="eodHistoryBody">
+                      <tr><td colspan="8" class="text-muted small text-center py-2">Click Refresh or generate Z-Reading to view past closings.</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card card-pos p-3">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h6 class="fw-bold mb-0"><i class="fa-solid fa-file-zipper text-info me-2"></i>Download JSON / CSV Archive</h6>
+                  <button class="btn btn-sm btn-outline-info text-dark fw-bold" onclick="downloadZipBackup()">
+                    Export Branch Backup
+                  </button>
+                </div>
+                <p class="small text-muted mb-0">Download a complete snapshot of your current branch orders, menu, tables, and settings.</p>
+              </div>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- LIVE REPORT VIEW (ALL BRANCHES - MANAGER & ADMIN ONLY) -->
+        <div id="view-live-report" class="spa-view" style="display:none;">
+          <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+            <div>
+              <h3 class="fw-bold mb-0"><i class="fa-solid fa-chart-line text-warning me-2"></i>Live Report — All Branches</h3>
+              <small class="text-muted">Real-time multi-branch sales, trends &amp; transactions for <strong id="liveReportDateLabel">—</strong></small>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+              <span class="badge bg-success px-2 py-1"><i class="fa-solid fa-circle fa-beat-fade me-1" style="font-size:0.55rem;"></i>LIVE</span>
+              <select class="form-select form-select-sm fw-semibold" id="liveReportBranchFilter" style="width:auto;min-width:170px;" onchange="loadLiveAllBranchesReport(true)">
+                <option value="ALL">All Branches</option>
+              </select>
+              <span class="small text-muted" id="liveReportUpdatedAt">—</span>
+              <button type="button" class="btn btn-sm btn-primary fw-semibold" onclick="loadLiveAllBranchesReport(true)">
+                <i class="fa-solid fa-rotate me-1"></i>Refresh
+              </button>
+            </div>
+          </div>
+
+          <!-- KPI CARDS -->
+          <div class="row g-2 g-md-3 mb-3">
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-primary-subtle text-primary"><i class="fa-solid fa-peso-sign"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Net Sales Today</div>
+                  <div class="fs-5 fw-bold text-primary text-truncate" id="lrNetSales">₱0.00</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-success-subtle text-success"><i class="fa-solid fa-receipt"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Paid Orders</div>
+                  <div class="fs-5 fw-bold text-success" id="lrPaidOrders">0</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-info-subtle text-info"><i class="fa-solid fa-chart-simple"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Avg Order Value</div>
+                  <div class="fs-5 fw-bold text-dark text-truncate" id="lrAvgOrder">₱0.00</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-warning-subtle text-warning"><i class="fa-solid fa-clock"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Open / Unpaid</div>
+                  <div class="fs-5 fw-bold text-warning" id="lrOpenOrders">0</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-danger-subtle text-danger"><i class="fa-solid fa-tags"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Discounts Given</div>
+                  <div class="fs-5 fw-bold text-danger text-truncate" id="lrDiscounts">₱0.00</div>
+                </div>
+              </div>
+            </div>
+            <div class="col-6 col-md-4 col-xl-2">
+              <div class="lr-kpi-card d-flex align-items-center gap-2">
+                <div class="lr-kpi-icon bg-dark-subtle text-dark"><i class="fa-solid fa-store"></i></div>
+                <div class="min-w-0">
+                  <div class="small text-muted text-truncate">Active Branches</div>
+                  <div class="fs-5 fw-bold text-dark" id="lrBranchCount">0</div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- CHARTS ROW -->
+          <div class="row g-3 mb-3">
+            <div class="col-lg-5">
+              <div class="lr-chart-card">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h6 class="fw-bold mb-0"><i class="fa-solid fa-store text-warning me-2"></i>Sales by Branch</h6>
+                  <span class="badge bg-light text-dark border">Today</span>
+                </div>
+                <div class="lr-chart-wrap"><canvas id="lrBranchChart"></canvas></div>
+              </div>
+            </div>
+            <div class="col-lg-4">
+              <div class="lr-chart-card">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h6 class="fw-bold mb-0"><i class="fa-solid fa-chart-area text-primary me-2"></i>Hourly Sales Trend</h6>
+                  <span class="badge bg-light text-dark border">24h</span>
+                </div>
+                <div class="lr-chart-wrap"><canvas id="lrHourlyChart"></canvas></div>
+              </div>
+            </div>
+            <div class="col-lg-3">
+              <div class="lr-chart-card">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                  <h6 class="fw-bold mb-0"><i class="fa-solid fa-wallet text-success me-2"></i>Payment Share</h6>
+                  <span class="badge bg-light text-dark border">Mix</span>
+                </div>
+                <div class="lr-chart-wrap"><canvas id="lrPaymentChart"></canvas></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- TABLES ROW -->
+          <div class="row g-3 mb-3">
+            <div class="col-lg-7">
+              <div class="card card-pos p-3 h-100">
+                <h6 class="fw-bold mb-2"><i class="fa-solid fa-ranking-star text-warning me-2"></i>Branch Performance Today</h6>
+                <div class="table-responsive">
+                  <table class="table table-sm table-hover align-middle mb-0">
+                    <thead class="table-light">
+                      <tr>
+                        <th>Branch</th>
+                        <th class="text-center">Paid</th>
+                        <th class="text-center">Open</th>
+                        <th class="text-end">Discounts</th>
+                        <th class="text-end">Net Sales</th>
+                        <th class="text-end">Share</th>
+                      </tr>
+                    </thead>
+                    <tbody id="lrBranchTableBody">
+                      <tr><td colspan="6" class="text-center text-muted small py-3">Loading branch performance…</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+            <div class="col-lg-5">
+              <div class="card card-pos p-3 h-100">
+                <h6 class="fw-bold mb-2"><i class="fa-solid fa-credit-card text-primary me-2"></i>Live Payment Methods</h6>
+                <div class="table-responsive">
+                  <table class="table table-sm table-bordered align-middle mb-0">
+                    <thead class="table-light">
+                      <tr><th>Method</th><th class="text-center">Txns</th><th class="text-end">Total</th><th class="text-end">Share</th></tr>
+                    </thead>
+                    <tbody id="lrPaymentTableBody">
+                      <tr><td colspan="4" class="text-center text-muted small py-3">Loading payment breakdown…</td></tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- RECENT TRANSACTIONS -->
+          <div class="card card-pos p-3">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h6 class="fw-bold mb-0"><i class="fa-solid fa-bolt text-warning me-2"></i>Latest Paid Transactions Today (All Branches)</h6>
+              <span class="badge bg-secondary" id="lrRecentCount">0 txns</span>
+            </div>
+            <div class="table-responsive" style="max-height: 300px; overflow-y: auto;">
+              <table class="table table-sm table-hover align-middle mb-0">
+                <thead class="table-light">
+                  <tr><th>Time</th><th>Branch</th><th>Order #</th><th>Table</th><th>Customer</th><th>Payment</th><th class="text-end">Total</th></tr>
+                </thead>
+                <tbody id="lrRecentOrdersBody">
+                  <tr><td colspan="7" class="text-center text-muted small py-3">Loading today's transactions…</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <div class="mobile-bottom-nav d-md-none navMenu">
+    <a href="#" class="nav-link" data-view="waiter"><i class="fa-solid fa-gauge-high"></i><span>Dashboard</span></a>
+    <a href="#" class="nav-link" data-view="counter"><i class="fa-solid fa-receipt"></i><span>Counter</span></a>
+    <a href="#" class="nav-link" data-view="kitchen"><i class="fa-solid fa-fire"></i><span>Kitchen</span></a>
+    <a href="#" class="nav-link" data-view="admin"><i class="fa-solid fa-sliders"></i><span>Admin Setting</span></a>
+    <a href="#" class="nav-link" data-view="live-report"><i class="fa-solid fa-chart-line"></i><span>Live Report</span></a>
+  </div>
+</div>
+
+<!-- NEW ORDER MODAL -->
+<div class="modal fade" id="orderModal" tabindex="-1">
+  <div class="modal-dialog modal-fullscreen">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white py-2">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-cash-register text-warning me-2"></i>POS — New Order</h5>
+        <button type="button" class="pos-close-btn ms-auto" data-bs-dismiss="modal" aria-label="Close POS" title="Close POS">
+          <i class="fa-solid fa-xmark fs-5"></i>
+        </button>
+      </div>
+      <div class="modal-body p-3 d-flex flex-column">
+        <div class="row g-3 flex-grow-1">
+          <div class="col-lg-8 d-flex flex-column">
+            <div class="d-flex flex-wrap gap-2 mb-2">
+              <div class="input-group flex-grow-1">
+                <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
+                <input type="text" class="form-control" id="menuSearch" placeholder="Search menu items…" oninput="onMenuSearch()">
+              </div>
+              <button type="button" class="btn btn-outline-primary fw-bold text-nowrap" onclick="openCustomOtherItemModal()">
+                <i class="fa-solid fa-plus-circle me-1"></i>Other Item
+              </button>
+            </div>
+            <div class="d-flex gap-1 overflow-x-auto pb-2 mb-2 category-tabs-container" id="posCategoryTabs"></div>
+            <div class="row g-2 align-content-start" id="posMenuGrid" style="max-height:calc(100vh - 185px); overflow-y:auto;"></div>
+          </div>
+          <div class="col-lg-4 border-start ps-lg-3 d-flex flex-column">
+            <div class="mb-2">
+              <label class="form-label small fw-bold mb-1">Table / Order Type</label>
+              <select class="form-select fw-semibold" id="cartTableSelect"></select>
+            </div>
+            <h6 class="fw-bold border-bottom pb-1 mb-2"><i class="fa-solid fa-basket-shopping text-warning me-1"></i>Order Basket</h6>
+            <div id="cartItemsList" class="flex-grow-1 overflow-auto mb-3" style="max-height:calc(100vh - 280px);"></div>
+            <div class="border-top pt-2 mt-auto">
+              <div class="d-flex justify-content-between fs-5 fw-bold mb-2">
+                <span>Subtotal:</span>
+                <span class="text-danger" id="cartSubtotal">₱0.00</span>
+              </div>
+              <button type="button" class="btn btn-warning w-100 fw-bold py-2 fs-6" onclick="submitOrder()">
+                <i class="fa-solid fa-paper-plane me-1"></i>Submit Order
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CUSTOM / OTHER ITEM MODAL (REQUIRES MANAGER / ADMIN PIN) -->
+<div class="modal fade" id="customOtherItemModal" tabindex="-1" style="z-index: 2250;">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content shadow-lg border-primary border-2">
+      <div class="modal-header bg-primary text-white py-2">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-plus-circle me-2"></i>Add Other / Custom Item</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <form onsubmit="submitCustomOtherItem(event)">
+        <div class="modal-body">
+          <div class="alert alert-warning py-2 px-3 small mb-3 d-flex align-items-center">
+            <i class="fa-solid fa-shield-halved me-2 fs-5"></i>
+            <div><strong>Manager or Admin PIN required</strong> to authorize custom products and prices.</div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-bold">Product / Item Name <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="customItemName" placeholder="e.g. Special Paluto / Extra Packaging / Corkage" required autocomplete="off">
+          </div>
+          <div class="row g-2 mb-3">
+            <div class="col-6">
+              <label class="form-label small fw-bold">Unit Price (<span id="customItemCurrLabel">₱</span>) <span class="text-danger">*</span></label>
+              <input type="number" step="0.01" min="0" class="form-control fw-bold" id="customItemPrice" placeholder="0.00" required>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-bold">Quantity <span class="text-danger">*</span></label>
+              <input type="number" step="0.05" min="0.05" class="form-control fw-bold" id="customItemQty" value="1" required>
+            </div>
+          </div>
+          <div class="row g-2">
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Unit of Measure</label>
+              <select class="form-select" id="customItemUom"></select>
+            </div>
+            <div class="col-6">
+              <label class="form-label small fw-semibold">Prep Station</label>
+              <select class="form-select" id="customItemStation"></select>
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer py-2">
+          <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+          <button type="submit" class="btn btn-primary fw-bold px-3">
+            <i class="fa-solid fa-key me-1"></i>Authorize &amp; Add Item
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+
+<!-- TABLE RESERVATION MODAL -->
+<div class="modal fade" id="reservationModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header text-white" style="background-color:#6f42c1;">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-bookmark me-2"></i>Table Reservation</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="resTableId">
+        <div class="mb-2">
+          <label class="form-label small fw-semibold">Table</label>
+          <input class="form-control fw-bold bg-light" id="resTableNumber" readonly>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Reserved For (Guest Name / Time / Note)</label>
+          <input class="form-control" id="resCustomerNote" placeholder="e.g. Mr. Santos - 7:00 PM (6 pax)">
+        </div>
+        <div id="resTransferBox" class="border rounded p-2 bg-light mb-3 d-none">
+          <label class="form-label small fw-semibold mb-1">Transfer Reservation to Available Table</label>
+          <div class="input-group input-group-sm">
+            <select class="form-select" id="resTransferSelect"></select>
+            <button type="button" class="btn btn-outline-primary fw-bold" onclick="submitReservationTransfer()">Transfer</button>
+          </div>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn text-white fw-bold flex-grow-1" style="background-color:#6f42c1;" onclick="submitReservation(true)">
+            <i class="fa-solid fa-bookmark me-1"></i>Save Reservation
+          </button>
+          <button type="button" class="btn btn-outline-danger fw-bold" id="btnUnreserve" onclick="submitReservation(false)">
+            Release Table
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TRANSFER TABLE MODAL -->
+<div class="modal fade" id="transferTableModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-arrows-rotate me-2"></i>Transfer Order to Another Table</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="transferOrderId">
+        <p class="small mb-2">Order: <strong id="transferOrderNum" class="text-primary">—</strong> • Current Table: <strong id="transferCurrentTable">—</strong></p>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Select Available Destination Table</label>
+          <select class="form-select" id="transferTargetTableSelect"></select>
+        </div>
+        <button type="button" class="btn btn-primary w-100 fw-bold" onclick="submitTableTransfer()">Confirm Table Transfer</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MERGE TABLES MODAL -->
+<div class="modal fade" id="mergeTablesModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-object-group me-2"></i>Merge Active Table Orders</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted mb-3">Combine all items and bill totals from a source table into a target table.</p>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Source Table (Will be cleared after merge)</label>
+          <select class="form-select" id="mergeSourceTableSelect" onchange="onMergeSourceTableChange()"></select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Target Table (Receives merged order)</label>
+          <select class="form-select" id="mergeTargetTableSelect"></select>
+        </div>
+        <button type="button" class="btn btn-dark w-100 fw-bold py-2" onclick="submitTableMerge()">
+          <i class="fa-solid fa-object-group me-1"></i>Confirm Merge Tables
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- TRANSFER MENU ITEM MODAL -->
+<div class="modal fade" id="transferMenuItemModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-share-from-square me-2"></i>Transfer Menu Item to Branch</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">What to Transfer</label>
+          <select class="form-select fw-semibold" id="tmTransferScope" onchange="onTransferMenuScopeChange()">
+            <option value="single">Selected / Form Menu Item Only</option>
+            <option value="all">All Existing Menu Items (Current Branch)</option>
+          </select>
+        </div>
+        <div class="alert alert-light border py-2 px-3 mb-3">
+          <div class="small text-muted" id="tmItemScopeLabel">Menu Item</div>
+          <div class="fw-bold fs-6" id="tmItemNamePreview">—</div>
+          <div class="small text-primary fw-semibold" id="tmItemMetaPreview">—</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Destination Branch</label>
+          <select class="form-select" id="tmTargetBranchSelect"></select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Transfer Mode</label>
+          <select class="form-select" id="tmTransferMode">
+            <option value="copy">Copy to target branch (keep in current branch)</option>
+            <option value="move">Move to target branch (remove from current branch)</option>
+          </select>
+        </div>
+        <button type="button" class="btn btn-primary w-100 fw-bold py-2" onclick="submitTransferMenuItem()">
+          <i class="fa-solid fa-paper-plane me-1"></i>Confirm Transfer
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SERVE ITEMS CHECKLIST MODAL -->
+<div class="modal fade" id="serveChecklistModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-success text-white">
+        <h5 class="modal-title"><i class="fa-solid fa-clipboard-check me-2"></i>Serve Order Checklist</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="serveCheckOrderId">
+        <div class="d-flex justify-content-between align-items-center mb-2">
+          <div>
+            <strong id="serveCheckOrderNum" class="fs-5 text-primary">—</strong>
+            <span class="badge bg-dark ms-2" id="serveCheckTable">—</span>
+          </div>
+          <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="toggleAllServeChecklist(true)">
+            <i class="fa-solid fa-check-double me-1"></i>Serve All
+          </button>
+        </div>
+        <p class="small text-muted mb-2">
+          Check ready items and edit the <strong>Served Qty</strong> if an item is short. Any unserved quantity keeps the order in <strong>PREPARING</strong> status.
+        </p>
+        <div id="serveChecklistContainer" class="list-group mb-3"></div>
+        <div id="serveChecklistStatusNote" class="alert alert-warning small py-2 mb-3"></div>
+        <button type="button" class="btn btn-success w-100 fw-bold py-2" onclick="submitServeChecklist()">
+          <i class="fa-solid fa-check me-1"></i>Confirm Serve Status
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- COUNTER EDIT / REFUND ORDER MODAL (MANAGER & ADMIN ONLY) -->
+<div class="modal fade" id="counterEditOrderModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header bg-warning">
+        <h5 class="modal-title fw-bold text-dark"><i class="fa-solid fa-pen-to-square me-2"></i>Edit Order / Item Refund (Manager &amp; Admin)</h5>
+        <button class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editRefundOrderId">
+        <div class="alert alert-light border d-flex justify-content-between align-items-center mb-3">
+          <div>
+            <strong id="editRefundOrderNum" class="text-primary fs-5">—</strong>
+            <span class="badge bg-secondary ms-2" id="editRefundTable">—</span>
+            <div class="small text-muted mt-1">Customer: <strong id="editRefundCustomer">—</strong></div>
+          </div>
+          <div class="text-end">
+            <div id="editRefundStatusBadges"></div>
+            <div class="small text-muted mt-1">Current Total: <strong id="editRefundCurrentTotal" class="text-danger">₱0.00</strong></div>
+          </div>
+        </div>
+
+        <!-- HYBRID PAYMENT BREAKDOWN & REFUND DESTINATION -->
+        <div id="editRefundHybridBox" class="card border-info bg-info-subtle p-3 mb-3 d-none">
+          <div class="d-flex justify-content-between align-items-center mb-2">
+            <h6 class="fw-bold text-primary-emphasis mb-0"><i class="fa-solid fa-code-branch me-1"></i>Hybrid Payment Breakdown</h6>
+            <span class="badge bg-primary" id="editRefundHybridBadge">Hybrid</span>
+          </div>
+          <div class="row g-2 mb-2">
+            <div class="col-6">
+              <div class="bg-white border rounded p-2">
+                <div class="small text-muted">Cash Paid (Net)</div>
+                <strong class="text-success fs-6" id="editRefundHybridCashAmt">₱0.00</strong>
+              </div>
+            </div>
+            <div class="col-6">
+              <div class="bg-white border rounded p-2">
+                <div class="small text-muted" id="editRefundHybridSecondLabel">GCash / Card Paid</div>
+                <strong class="text-primary fs-6" id="editRefundHybridSecondAmt">₱0.00</strong>
+              </div>
+            </div>
+          </div>
+          <div>
+            <label class="form-label small fw-bold mb-1">Where to Return / Transfer the Refund?</label>
+            <select class="form-select form-select-sm fw-semibold" id="editRefundDestinationSelect" onchange="recalcCounterRefundPreview()"></select>
+            <div class="small text-muted mt-1" id="editRefundSplitNote"></div>
+          </div>
+        </div>
+
+        <h6 class="fw-bold mb-2">Order Items — Select Quantity to Refund / Remove</h6>
+        <div class="table-responsive mb-3">
+          <table class="table table-sm table-bordered align-middle mb-0">
+            <thead class="table-light">
+              <tr>
+                <th>Menu Item</th>
+                <th class="text-center">Ordered Qty</th>
+                <th class="text-end">Unit Price</th>
+                <th class="text-center" style="width:140px;">Refund Qty</th>
+                <th class="text-end">Refund Amount</th>
+              </tr>
+            </thead>
+            <tbody id="editRefundItemsBody"></tbody>
+          </table>
+        </div>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-7">
+            <label class="form-label small fw-semibold">Refund / Edit Reason <span class="text-danger">*</span></label>
+            <input type="text" class="form-control" id="editRefundReason" placeholder="e.g. Item out of stock / No server / Customer cancelled item" required>
+          </div>
+          <div class="col-md-5">
+            <div class="border rounded p-2 bg-light h-100 d-flex flex-column justify-content-center">
+              <div class="d-flex justify-content-between small"><span>Total Item Refund:</span><strong class="text-danger" id="editRefundAmountPreview">₱0.00</strong></div>
+              <div class="d-flex justify-content-between small mt-1"><span>Adjusted Order Total:</span><strong class="text-success" id="editRefundNewTotalPreview">₱0.00</strong></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2">
+          <button type="button" class="btn btn-warning fw-bold flex-grow-1 py-2" onclick="submitCounterItemRefund()">
+            <i class="fa-solid fa-rotate-left me-1"></i>Process Selected Item Refund
+          </button>
+          <button type="button" class="btn btn-outline-danger fw-bold py-2" onclick="submitFullOrderRefund()">
+            <i class="fa-solid fa-ban me-1"></i>Void Entire Order
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- PAYMENT MODAL -->
+<div class="modal fade" id="paymentModal" tabindex="-1">
+  <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header bg-success text-white py-2">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-cash-register me-2"></i>Process Payment</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body p-3">
+        <input type="hidden" id="payOrderId">
+
+        <!-- TOP QUICK SUMMARY BANNER -->
+        <div class="row g-2 align-items-center bg-dark text-white rounded-3 p-2 mb-3 mx-0">
+          <div class="col-md-5">
+            <label class="form-label small text-warning fw-semibold mb-1"><i class="fa-solid fa-user me-1"></i>Customer Name (Optional)</label>
+            <input class="form-control form-control-sm" id="payCustomerName" placeholder="Walk-In Customer">
+          </div>
+          <div class="col-6 col-md-4 text-md-end">
+            <div class="small text-uppercase text-secondary fw-semibold">Grand Total Due</div>
+            <div class="fs-3 fw-bold text-warning lh-1" id="payTopBannerDue">₱0.00</div>
+          </div>
+          <div class="col-6 col-md-3 text-end">
+            <div class="small text-uppercase text-secondary fw-semibold">Change Due</div>
+            <div class="fs-3 fw-bold text-info lh-1" id="payTopBannerChange">₱0.00</div>
+          </div>
+        </div>
+
+        <div class="row g-3">
+          <!-- LEFT COLUMN: DISCOUNTS & BILL SUMMARY -->
+          <div class="col-lg-5 border-end pe-lg-3">
+            <div class="card bg-light border p-2 mb-2">
+              <div class="form-check form-switch mb-0">
+                <input class="form-check-input" type="checkbox" id="paySeniorPwdToggle" onchange="togglePaySeniorPwdUI()">
+                <label class="form-check-label fw-bold small text-primary" for="paySeniorPwdToggle">
+                  <i class="fa-solid fa-id-card me-1"></i>Senior Citizen / PWD (<span id="paySeniorPctLabel">20</span>% Off + VAT-Exempt)
+                </label>
+              </div>
+              <div id="paySeniorPwdFields" class="d-none mt-2">
+                <input class="form-control form-control-sm" id="paySeniorPwdIdInput" placeholder="Enter Senior Citizen / PWD ID #" oninput="recalcPaymentSummary()">
+                <div class="form-text text-muted" style="font-size:0.72rem;">Applies <span id="paySeniorPctHelp">20</span>% discount &amp; removes VAT.</div>
+              </div>
+            </div>
+
+            <div class="row g-2 mb-2" id="payManualDiscountGroup">
+              <div class="col-5">
+                <label class="form-label small fw-semibold mb-1">Discount (%)</label>
+                <input type="number" step="0.1" min="0" max="50" class="form-control form-control-sm" id="payDiscount" value="0" placeholder="0" oninput="recalcPaymentSummary()">
+              </div>
+              <div class="col-7">
+                <label class="form-label small fw-semibold mb-1">Discount Reason</label>
+                <input class="form-control form-control-sm" id="payDiscountReason" placeholder="Promo / Voucher / Reason">
+              </div>
+              <div class="col-12 d-none" id="payDiscountPinNotice">
+                <div class="text-warning-emphasis bg-warning-subtle border border-warning rounded px-2 py-1" style="font-size:0.74rem;">
+                  <i class="fa-solid fa-key me-1"></i><strong>Manager / Admin PIN required</strong> to apply manual discount.
+                </div>
+              </div>
+            </div>
+
+            <div class="border rounded-3 p-3 bg-light">
+              <div class="small fw-bold text-uppercase text-muted mb-2 border-bottom pb-1">Bill Breakdown</div>
+              <div class="d-flex justify-content-between small mb-1"><span>Subtotal:</span><strong id="paySubtotalDisplay">₱0.00</strong></div>
+              <div class="d-flex justify-content-between small mb-1 d-none" id="payLessVatRowDisplay"><span>Less: VAT-Exempt (<span id="payLessVatPct">12</span>%):</span><span id="payLessVatDisplay" class="text-danger">-₱0.00</span></div>
+              <div class="d-flex justify-content-between small mb-1"><span>Discount:</span><span id="payDiscountAmtDisplay" class="text-danger">-₱0.00</span></div>
+              <div class="d-flex justify-content-between small mb-1" id="payTaxRowDisplay"><span>Tax / VAT:</span><span id="payTaxDisplay" class="fw-semibold">₱0.00</span></div>
+              <div class="d-flex justify-content-between small mb-1" id="payServiceRowDisplay"><span>Service Charge:</span><span id="payServiceDisplay" class="fw-semibold">₱0.00</span></div>
+              <hr class="my-2">
+              <div class="d-flex justify-content-between fs-5 fw-bold text-danger"><span>Total Payable:</span><strong id="payGrandTotalDisplay">₱0.00</strong></div>
+              <div id="payVatInfoDisplay" class="small text-muted border-top mt-2 pt-2 d-none"></div>
+            </div>
+          </div>
+
+          <!-- RIGHT COLUMN: FAST PAYMENT ENTRY -->
+          <div class="col-lg-7 ps-lg-3">
+            <div class="btn-group w-100 mb-3" role="group" aria-label="Payment Mode">
+              <button type="button" class="btn btn-outline-success fw-bold active" id="btnPayModeSingle" onclick="setPaymentMode('single')">
+                <i class="fa-solid fa-wallet me-1"></i>Single Payment
+              </button>
+              <button type="button" class="btn btn-outline-success fw-bold" id="btnPayModeHybrid" onclick="setPaymentMode('hybrid')">
+                <i class="fa-solid fa-code-branch me-1"></i>Hybrid Split
+              </button>
+              <button type="button" class="btn btn-outline-primary fw-bold" id="btnPayModeDelivery" onclick="setPaymentMode('delivery')">
+                <i class="fa-solid fa-motorcycle me-1"></i>Delivery
+              </button>
+            </div>
+
+            <input type="checkbox" class="d-none" id="payHybridToggle" onchange="toggleHybridPaymentUI()">
+            <input type="checkbox" class="d-none" id="payDeliveryToggle" onchange="togglePayDeliveryUI()">
+            <input type="hidden" id="payDue">
+
+            <!-- DELIVERY PLATFORM SELECTOR -->
+            <div id="payDeliveryFields" class="card bg-light border-primary p-2 mb-3 d-none">
+              <label class="form-label fw-bold small text-primary mb-1"><i class="fa-solid fa-motorcycle me-1"></i>Select Delivery Platform</label>
+              <div class="d-flex flex-wrap gap-1 mb-2">
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold delivery-pill active" data-platform="Food Panda" onclick="selectDeliveryPlatform('Food Panda')">Food Panda</button>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold delivery-pill" data-platform="GrabFood" onclick="selectDeliveryPlatform('GrabFood')">GrabFood</button>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold delivery-pill" data-platform="Maxim" onclick="selectDeliveryPlatform('Maxim')">Maxim</button>
+                <button type="button" class="btn btn-sm btn-outline-primary fw-semibold delivery-pill" data-platform="Others" onclick="selectDeliveryPlatform('Others')">Others</button>
+              </div>
+              <select class="form-select form-select-sm d-none" id="payDeliveryPlatform" onchange="onDeliveryPlatformChange()">
+                <option value="Food Panda">Food Panda</option>
+                <option value="GrabFood">GrabFood</option>
+                <option value="Maxim">Maxim</option>
+                <option value="Others">Others</option>
+              </select>
+              <input class="form-control form-control-sm mt-1 d-none" id="payDeliveryOther" placeholder="Enter delivery platform name">
+              <div class="form-text text-muted" style="font-size:0.75rem;">Enter the delivery booking/order # in Reference # below.</div>
+            </div>
+
+            <!-- SINGLE PAYMENT FIELDS -->
+            <div id="singlePaymentFields">
+              <div id="singleMethodPickerWrap" class="mb-3">
+                <label class="form-label fw-semibold small mb-1">1. Select Payment Method</label>
+                <div class="d-flex flex-wrap gap-1">
+                  <button type="button" class="btn btn-sm btn-outline-dark fw-bold flex-fill pay-method-pill active" data-method="Cash" onclick="selectSinglePayMethod('Cash')"><i class="fa-solid fa-money-bill-wave me-1"></i>Cash</button>
+                  <button type="button" class="btn btn-sm btn-outline-dark fw-bold flex-fill pay-method-pill" data-method="GCash" onclick="selectSinglePayMethod('GCash')"><i class="fa-solid fa-mobile-screen me-1"></i>GCash</button>
+                  <button type="button" class="btn btn-sm btn-outline-dark fw-bold flex-fill pay-method-pill" data-method="PayMaya" onclick="selectSinglePayMethod('PayMaya')"><i class="fa-solid fa-wallet me-1"></i>Maya</button>
+                  <button type="button" class="btn btn-sm btn-outline-dark fw-bold flex-fill pay-method-pill" data-method="Card" onclick="selectSinglePayMethod('Card')"><i class="fa-solid fa-credit-card me-1"></i>Card</button>
+                  <button type="button" class="btn btn-sm btn-outline-dark fw-bold flex-fill pay-method-pill" data-method="Other" onclick="selectSinglePayMethod('Other')">Other</button>
+                </div>
+                <select class="form-select d-none" id="payMethod" onchange="onPaymentMethodChange()">
+                  <option value="Cash">Cash</option>
+                  <option value="Card">Card</option>
+                  <option value="GCash">GCash</option>
+                  <option value="PayMaya">PayMaya</option>
+                  <option value="Other">Other</option>
+                </select>
+                <input class="form-control form-control-sm mt-2 d-none" id="payMethodOther" placeholder="Enter payment method name (e.g. Bank Transfer, Voucher)">
+              </div>
+
+              <div class="mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="form-label fw-semibold small mb-0">2. Amount Received</label>
+                  <div class="d-flex flex-wrap gap-1">
+                    <button type="button" class="btn btn-xs btn-warning fw-bold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash('exact')">Exact</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash(100)">₱100</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash(200)">₱200</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash(500)">₱500</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash(1000)">₱1,000</button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.75rem;" onclick="applyQuickCash(2000)">₱2,000</button>
+                  </div>
+                </div>
+                <input type="number" step="0.01" class="form-control form-control-lg fw-bold text-success" id="payReceived" placeholder="0.00" oninput="calcChange()">
+              </div>
+
+              <div class="row g-2 mb-3">
+                <div class="col-5">
+                  <label class="form-label fw-semibold small mb-1">Change</label>
+                  <input class="form-control fw-bold bg-light text-primary" id="payChange" readonly placeholder="0.00">
+                </div>
+                <div class="col-7">
+                  <label class="form-label fw-semibold small mb-1">Reference # (Optional)</label>
+                  <input class="form-control" id="payRef" placeholder="GCash / Card / Delivery #">
+                </div>
+              </div>
+            </div>
+
+            <!-- HYBRID PAYMENT FIELDS -->
+            <div id="hybridPaymentFields" class="d-none border rounded-3 p-3 bg-light mb-3">
+              <div class="mb-2">
+                <div class="d-flex justify-content-between align-items-center mb-1">
+                  <label class="form-label fw-semibold small mb-0">1. Cash Tendered Amount</label>
+                  <div class="d-flex gap-1">
+                    <button type="button" class="btn btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.72rem;" onclick="applyHybridQuickCash(100)">₱100</button>
+                    <button type="button" class="btn btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.72rem;" onclick="applyHybridQuickCash(500)">₱500</button>
+                    <button type="button" class="btn btn-outline-secondary fw-semibold py-0 px-2" style="font-size:0.72rem;" onclick="applyHybridQuickCash(1000)">₱1,000</button>
+                  </div>
+                </div>
+                <input type="number" step="0.01" min="0" class="form-control fw-bold text-success" id="payHybridCash" placeholder="0.00" oninput="onHybridAmountInput('cash')">
+              </div>
+              <div class="row g-2 mb-2">
+                <div class="col-6">
+                  <label class="form-label fw-semibold small mb-1">2. Second Method</label>
+                  <select class="form-select form-select-sm" id="payHybridMethod" onchange="onHybridMethodChange()">
+                    <option value="GCash">GCash</option>
+                    <option value="PayMaya">Maya (PayMaya)</option>
+                    <option value="Card">Card</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div class="col-6">
+                  <div class="d-flex justify-content-between align-items-center mb-1">
+                    <label class="form-label fw-semibold small mb-0">Second Amount</label>
+                    <button type="button" class="btn btn-warning fw-bold py-0 px-1" style="font-size:0.68rem;" onclick="fillHybridRemaining()">Balance</button>
+                  </div>
+                  <input type="number" step="0.01" min="0" class="form-control form-control-sm fw-bold text-primary" id="payHybridSecondAmt" placeholder="0.00" oninput="onHybridAmountInput('second')">
+                </div>
+              </div>
+              <input class="form-control form-control-sm mb-2 d-none" id="payHybridMethodOther" placeholder="Enter second payment method name">
+              <div class="mb-2">
+                <label class="form-label fw-semibold small mb-1">Reference # (GCash / Maya / Card Trace #)</label>
+                <input class="form-control form-control-sm" id="payHybridRef" placeholder="e.g. Ref # 123456789">
+              </div>
+              <div class="d-flex justify-content-between small border-top pt-2">
+                <span>Total Combined Paid:</span>
+                <strong id="payHybridTotalPaid" class="text-dark">₱0.00</strong>
+              </div>
+              <div class="d-flex justify-content-between small">
+                <span>Cash Change:</span>
+                <strong id="payHybridChange" class="text-success">₱0.00</strong>
+              </div>
+            </div>
+
+            <button class="btn btn-success w-100 fw-bold py-3 fs-5 shadow" id="btnConfirmPaymentSubmit" onclick="submitPayment()">
+              <i class="fa-solid fa-check-circle me-2"></i>Confirm &amp; Complete Payment
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SYSTEM HELP MODAL -->
+<div class="modal fade" id="helpModal" tabindex="-1">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header bg-primary text-white d-flex justify-content-between align-items-center">
+        <h5 class="modal-title fw-bold mb-0"><i class="fa-solid fa-book-open me-2"></i>Tuna Choice POS — Operations Guide</h5>
+        <div class="d-flex align-items-center gap-2">
+          <button type="button" class="btn btn-sm btn-light fw-bold" onclick="printSystemHelpGuide()">
+            <i class="fa-solid fa-print me-1"></i>Print Thermal (80mm)
+          </button>
+          <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-light border small mb-3">
+          <strong>Tuna Choice POS</strong> supports real-time synchronization across Dashboard, Counter, Kitchen (KDS), and Admin Setting modules, multi-branch operations, Philippine VAT &amp; Senior/PWD discount rules, Manager/Admin PIN approvals, and offline queuing.
+        </div>
+
+        <h6 class="fw-bold text-primary mb-2"><i class="fa-solid fa-users-gear me-1"></i>1. User Roles &amp; Screens</h6>
+        <ul class="small text-muted mb-3">
+          <li><strong>Dashboard:</strong> View and manage table availability, reservations, reservation transfers, order transfers between tables, merging active table orders, serving checklists, and creating new orders.</li>
+          <li><strong>Counter:</strong> Settle orders via Single Payment, Hybrid Split (Cash + GCash/Maya/Card/Other), or Delivery (Food Panda, GrabFood, Maxim, Others); apply Senior/PWD or manual discounts; reprint receipts; print kitchen tickets; and edit/refund items or void orders (Manager/Admin PIN required).</li>
+          <li><strong>Kitchen (KDS):</strong> View incoming counter-confirmed orders, accept tickets, set preparation ETA minutes, start prep, mark orders Ready to Serve, and print kitchen tickets.</li>
+          <li><strong>Admin Setting:</strong> Configure branch settings, manage branches (Admin), manage menu items/categories/tables/users &amp; Manager/Admin PINs, inspect activity logs (Admin), generate sales reports, and run End of Day Z-Reading &amp; Close POS.</li>
+        </ul>
+
+        <h6 class="fw-bold text-primary mb-2"><i class="fa-solid fa-gears me-1"></i>2. Core POS Functions &amp; Workflows</h6>
+        <ul class="small text-muted mb-3">
+          <li><strong>New Order &amp; Basket:</strong> Filter items by category or search keyword, add/adjust item quantities (or weight in Kg) in the basket, choose a table or Takeout/Walk-In, and submit. Orders start as <code>PENDING_COUNTER</code> (works offline and syncs automatically when reconnected).</li>
+          <li><strong>Table Reservations, Transfers &amp; Merges:</strong> Tap an Available table to reserve it for a guest/time, or tap a Reserved table to update notes, release it, or transfer the reservation to another available table. Use <em>Transfer</em> on an active order to move it to an open table, or <em>Merge Tables</em> to combine items and bills from a source table into a target table.</li>
+          <li><strong>Payments, Discounts &amp; VAT Calculation:</strong> Supports Single Payment (Cash, GCash, Maya, Card, Other), Hybrid Split (Cash + second method with reference # and automatic change calculation), and Delivery orders. Toggling <strong>Senior Citizen / PWD</strong> applies the configured discount % and VAT exemption (requiring ID #), while manual discounts require a <strong>Manager / Admin PIN</strong>.</li>
+          <li><strong>Serve Checklist &amp; Kitchen Flow:</strong> When KDS is enabled, orders move through <em>Confirmed by Counter &rarr; Accepted by Kitchen &rarr; Preparing (with live ETA countdown) &rarr; Ready</em>. Staff use the <strong>Serve Order Checklist</strong> to record served quantities per item—partial serves keep the order in <code>PREPARING</code> until all quantities are served (<code>SERVED</code>). When KDS is disabled in Settings, paid orders go straight to Ready/Serve.</li>
+          <li><strong>Item Refunds, Order Voids &amp; PIN Security:</strong> Managers and Admins can open <strong>Edit / Refund</strong> from the Counter Order List to refund partial/full item quantities or void an entire order with a mandatory reason and Manager/Admin PIN. For paid Hybrid orders, you can choose whether to refund from Cash, the second payment method, or split across both.</li>
+          <li><strong>Multi-Branch, CSV &amp; Database Tools:</strong> Admins can switch active branches from the top bar and add branches (which automatically copy Main Branch settings, menu items, and tables). Menu items and categories support CSV export/import; Admins also have backup, restore, and database reset controls under Settings.</li>
+        </ul>
+
+        <h6 class="fw-bold text-primary mb-2"><i class="fa-solid fa-chart-column me-1"></i>3. Reports &amp; Audit Logs</h6>
+        <ul class="small text-muted mb-3">
+          <li><strong>Sales Report:</strong> Filter by date presets (Today, Last 7 Days, This Month, All Time) or custom start/end dates, and toggle Branch Scope (Consolidated vs. Current Branch for Admins). Displays Net Sales, Paid Orders, Discounts Given, Refunded/Voided totals, Senior/PWD vs. Regular discount breakdowns, VAT vs. VAT-exempt/Less-VAT breakdowns, payment method totals, top-selling items, daily sales, per-order payment splits, and the Item Refunds &amp; Voids audit log. Exportable to CSV or printable.</li>
+          <li><strong>Activity Log (Admin):</strong> Tracks timestamped actions across orders, payments, refunds, tables, menu items, settings, and users for accountability.</li>
+        </ul>
+
+        <h6 class="fw-bold text-danger mb-2"><i class="fa-solid fa-moon me-1"></i>4. End of Day Z-Reading Report &amp; Close POS</h6>
+        <ol class="small text-muted mb-0">
+          <li><strong>Enter Cash Drawer Counts:</strong> Select the <strong>Business Date</strong>, enter the <strong>Opening Cash Float</strong>, and enter the <strong>Actual Cash Counted</strong> in the drawer (or use the built-in PHP Bills &amp; Coins Denomination Counter).</li>
+          <li><strong>Generate Z-Reading:</strong> Click <strong>Generate</strong> to compile the daily Z-Reading report containing Gross Subtotal, Less VAT, Senior/PWD and Regular discounts, VATable/VAT-Exempt sales, VAT, Service Charge, Net Total Sales, Cash Drawer reconciliation (<em>Expected Cash = Opening Cash Float + Net Cash Sales</em> and <em>Variance = Actual Cash &minus; Expected Cash</em>), payment method totals, and selling items summary. You can print the Z-Reading or review past closings in Recent Z-Reading Closings.</li>
+          <li><strong>Close POS:</strong> Click <strong>Close POS</strong> after generating the Z-Reading for that business date to archive the Z-Reading record, mark completed paid orders as <code>COMPLETED</code>, and reset branch tables to <code>Available</code> for the next business day (or enable automatic 12:00 Midnight Z-Reading close in Settings).</li>
+        </ol>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary w-100 fw-bold" data-bs-dismiss="modal">Close Manual</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MENU CSV UPLOAD MODAL -->
+<div class="modal fade" id="menuCsvUploadModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content shadow-lg">
+      <div class="modal-header bg-primary text-white py-2">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-file-csv me-2"></i>Upload Menu Items CSV</h5>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="alert alert-light border small mb-3">
+          <div class="fw-bold mb-1">Required &amp; Optional CSV Columns:</div>
+          <div><code>ItemName</code>, <code>Category</code>, <code>Price</code>, <code>UOM</code>, <code>Station</code>, <code>Available</code>, <code>ImageURL</code></div>
+          <div class="text-muted mt-1">Matching item names will be updated; new items will be created automatically.</div>
+        </div>
+        <div class="mb-3">
+          <label for="cfgMenuCsvUpload" class="form-label small fw-semibold">Choose CSV File (.csv)</label>
+          <input type="file" id="cfgMenuCsvUpload" accept=".csv,text/csv,application/vnd.ms-excel" class="form-control">
+        </div>
+        <div class="d-flex justify-content-between align-items-center gap-2">
+          <button type="button" class="btn btn-sm btn-outline-success fw-semibold" onclick="exportMenuCsv()">
+            <i class="fa-solid fa-download me-1"></i>Download Sample / Current CSV
+          </button>
+          <div class="d-flex gap-2">
+            <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancel</button>
+            <button type="button" class="btn btn-primary btn-sm fw-bold px-3" onclick="submitMenuCsvUpload()">
+              <i class="fa-solid fa-file-arrow-up me-1"></i>Import CSV
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- RECEIPT PREVIEW MODAL -->
+<div class="modal fade" id="receiptModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white"><h5 class="modal-title"><i class="fa-solid fa-receipt me-2"></i>Transaction Receipt</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body bg-light"><div id="receiptPreviewContent" class="receipt-preview shadow-sm"></div></div>
+      <div class="modal-footer flex-column align-items-stretch">
+        <div class="input-group">
+          <span class="input-group-text"><i class="fa-solid fa-print"></i></span>
+          <select class="form-select print-mode-select" onchange="setPrintMode(this.value)"><option value="thermal">Thermal Printer (80mm)</option><option value="standard">Standard Printer (A4 / Letter)</option></select>
+        </div>
+        <div class="d-flex gap-2 w-100">
+          <button type="button" class="btn btn-dark fw-bold flex-fill d-none" id="btnReceiptPrintKitchen" onclick="printKitchenFromReceiptModal()"><i class="fa-solid fa-utensils me-1"></i>Print to Kitchen</button>
+          <button type="button" class="btn btn-primary fw-bold flex-fill" onclick="printReceipt()"><i class="fa-solid fa-print me-1"></i>Customer Receipt</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ORDER READY ALERT MODAL -->
+<div class="modal fade" id="orderReadyModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-success shadow-lg">
+      <div class="modal-header bg-success text-white"><h5 class="modal-title fw-bold"><i class="fa-solid fa-bell me-2"></i>Order Ready to Serve!</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body text-center py-3" id="orderReadyModalBody"></div>
+      <div class="modal-footer"><button class="btn btn-success w-100 fw-bold py-2" data-bs-dismiss="modal"><i class="fa-solid fa-check me-2"></i>Acknowledge &amp; Serve</button></div>
+    </div>
+  </div>
+</div>
+
+<!-- EOD REQUIRED MODAL -->
+<div class="modal fade" id="eodRequiredModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content border-warning">
+      <div class="modal-header bg-warning"><h5 class="modal-title fw-bold"><i class="fa-solid fa-triangle-exclamation me-2"></i>Generate Report First</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body text-center py-3"><p class="mb-1 fw-semibold">You must generate the End of Day report before closing the POS.</p></div>
+      <div class="modal-footer">
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-warning fw-bold" onclick="hideModal('eodRequiredModal'); loadEODReport();"><i class="fa-solid fa-file-lines me-1"></i>Generate Report Now</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- KITCHEN TICKET PREVIEW MODAL -->
+<div class="modal fade" id="kitchenTicketModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white"><h5 class="modal-title"><i class="fa-solid fa-print me-2"></i>Kitchen Ticket Preview</h5><button class="btn-close btn-close-white" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body bg-light"><div id="kitchenTicketPreviewContent" class="receipt-preview shadow-sm"></div></div>
+      <div class="modal-footer">
+        <div class="w-100"><div class="input-group"><span class="input-group-text"><i class="fa-solid fa-print"></i></span><select class="form-select print-mode-select" onchange="setPrintMode(this.value)"><option value="thermal">Thermal Printer (80mm)</option><option value="standard">Standard Printer (A4 / Letter)</option></select></div></div>
+        <button class="btn btn-outline-secondary" data-bs-dismiss="modal">Close</button>
+        <button class="btn btn-primary fw-bold" onclick="printKitchenTicketNow()"><i class="fa-solid fa-print me-2"></i>Print Kitchen Ticket</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CHANGE PASSWORD MODAL -->
+<div class="modal fade" id="changePwModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header"><h5 class="modal-title">Change Password</h5><button class="btn-close" data-bs-dismiss="modal"></button></div>
+      <div class="modal-body">
+        <input type="password" class="form-control mb-2" id="cpOldPw" placeholder="Current password">
+        <input type="password" class="form-control mb-2" id="cpNewPw" placeholder="New password (min 6 chars)">
+        <input type="password" class="form-control mb-3" id="cpNewPw2" placeholder="Confirm new password">
+        <button class="btn btn-warning w-100 fw-bold py-2" onclick="submitChangePassword()">Update</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- FORGOT PASSWORD MODAL -->
+<div class="modal fade" id="forgotPasswordModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-key text-warning me-2"></i>Reset Password</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div id="resetPwAlert" class="alert d-none"></div>
+        <form onsubmit="submitForgotPassword(event)">
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Username</label>
+            <input class="form-control" id="fpUsername" required>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">Registered Recovery Email</label>
+            <input type="email" class="form-control" id="fpEmail" required>
+          </div>
+          <div class="mb-2">
+            <label class="form-label small fw-semibold">New Password (min 6 chars)</label>
+            <input type="password" class="form-control" id="fpNewPassword" required>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small fw-semibold">Confirm New Password</label>
+            <input type="password" class="form-control" id="fpConfirmPassword" required>
+          </div>
+          <button type="submit" id="btnFpSubmit" class="btn btn-warning w-100 fw-bold">
+            <i class="fa-solid fa-rotate me-1"></i>Reset Password
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- SUPABASE DB CONNECTION MODAL -->
+<div class="modal fade" id="dbConfigModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header bg-dark text-white">
+        <h5 class="modal-title fw-bold"><i class="fa-solid fa-database text-warning me-2"></i>Supabase Connection</h5>
+        <button class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Supabase Project URL</label>
+          <input class="form-control" id="cfgSbUrlInput" placeholder="https://xxxx.supabase.co">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small fw-semibold">Supabase Anon Public Key</label>
+          <textarea class="form-control" id="cfgSbKeyInput" rows="3" placeholder="eyJhbGci..."></textarea>
+        </div>
+        <div class="d-flex gap-2">
+          <button type="button" class="btn btn-warning fw-bold flex-grow-1" onclick="saveDbConfig()">Save Connection</button>
+          <button type="button" class="btn btn-outline-danger" onclick="clearDbConfig()">Clear</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- CUSTOM CONFIRM / PROMPT DIALOG MODAL (NO NATIVE ALERT/CONFIRM) -->
+<div class="modal fade" id="posDialogModal" tabindex="-1" style="z-index: 2200;">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content shadow-lg">
+      <div class="modal-header bg-dark text-white py-2">
+        <h6 class="modal-title fw-bold mb-0" id="posDialogTitle">Confirm</h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="mb-2" id="posDialogMessage"></p>
+        <input class="form-control d-none" id="posDialogInput" autocomplete="off">
+      </div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm" id="posDialogCancelBtn" data-bs-dismiss="modal">Cancel</button>
+        <button type="button" class="btn btn-warning btn-sm fw-bold px-3" id="posDialogOkBtn">OK</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- MANAGER / ADMIN PIN AUTHORIZATION MODAL -->
+<div class="modal fade" id="managerPinModal" data-bs-backdrop="static" data-bs-focus="false" style="z-index: 2350;">
+  <div class="modal-dialog modal-dialog-centered modal-sm">
+    <div class="modal-content shadow-lg border-warning border-2">
+      <div class="modal-header bg-dark text-white py-2">
+        <h6 class="modal-title fw-bold mb-0"><i class="fa-solid fa-shield-halved text-warning me-2"></i>Manager / Admin PIN</h6>
+        <button type="button" class="btn-close btn-close-white" id="mgrPinCloseBtn"></button>
+      </div>
+      <div class="modal-body p-3">
+        <div class="alert alert-warning py-2 px-2 small mb-2 text-center fw-semibold" id="mgrPinActionLabel">
+          Authorization required
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold mb-1">Manager / Admin Account</label>
+          <select class="form-select form-select-sm" id="mgrPinUserSelect">
+            <option value="">Any Manager / Admin</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small fw-semibold mb-1">Enter 4–6 Digit PIN</label>
+          <input type="password" inputmode="numeric" maxlength="6" class="form-control form-control-lg text-center fw-bold tracking-widest" id="mgrPinInput" placeholder="••••" autocomplete="off">
+          <div class="text-danger small text-center mt-1 d-none" id="mgrPinError"></div>
+        </div>
+        <div class="row g-1 mb-2">
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('1')">1</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('2')">2</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('3')">3</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('4')">4</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('5')">5</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('6')">6</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('7')">7</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('8')">8</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('9')">9</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-secondary w-100 fw-bold py-2" onclick="clearMgrPinInput()">Clear</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-dark w-100 fw-bold py-2" onclick="appendMgrPinDigit('0')">0</button></div>
+          <div class="col-4"><button type="button" class="btn btn-outline-secondary w-100 fw-bold py-2" onclick="backspaceMgrPinInput()"><i class="fa-solid fa-delete-left"></i></button></div>
+        </div>
+      </div>
+      <div class="modal-footer py-2 d-flex gap-2">
+        <button type="button" class="btn btn-outline-secondary btn-sm flex-grow-1" id="mgrPinCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-warning btn-sm fw-bold flex-grow-1" id="mgrPinVerifyBtn">
+          <i class="fa-solid fa-unlock me-1"></i>Authorize
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
