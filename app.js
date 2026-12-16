@@ -3292,6 +3292,7 @@ async function switchActiveBranch(branchId) {
 function applyRoleAccess() {
   const role = state.user.role;
   const kdsOff = isKdsDisabled();
+  const dashOff = isDashboardDisabled();
   const map = {
     Waiter: ['waiter', 'counter', 'kitchen'],
     Counter: ['waiter', 'counter', 'kitchen'],
@@ -3301,9 +3302,14 @@ function applyRoleAccess() {
     Admin: ['waiter', 'counter', 'kitchen', 'admin', 'live-report']
   };
   let allowed = map[role] || ['waiter'];
+  if (dashOff) {
+    allowed = allowed.filter(v => v !== 'waiter');
+  }
   if (kdsOff) {
     allowed = allowed.filter(v => v !== 'kitchen');
-    if (!allowed.length) allowed = ['waiter'];
+  }
+  if (!allowed.length) {
+    allowed = [dashOff ? 'counter' : 'waiter'];
   }
   document.querySelectorAll('.navMenu .nav-link').forEach(l => {
     l.style.display = allowed.includes(l.dataset.view) ? '' : 'none';
@@ -3326,8 +3332,9 @@ function applyRoleAccess() {
     onCfgUserRoleChange();
   }
 
-  const def = { Waiter: 'waiter', Counter: 'counter', Kitchen: kdsOff ? 'waiter' : 'kitchen', Supervisor: 'admin', Manager: 'admin', Admin: 'admin' };
-  const targetDefault = def[role] || allowed[0];
+  const fallbackOp = dashOff ? 'counter' : 'waiter';
+  const def = { Waiter: fallbackOp, Counter: 'counter', Kitchen: kdsOff ? fallbackOp : 'kitchen', Supervisor: 'admin', Manager: 'admin', Admin: 'admin' };
+  const targetDefault = allowed.includes(def[role]) ? def[role] : allowed[0];
   if (!state.currentView || !allowed.includes(state.currentView)) {
     state.currentView = targetDefault;
   }
@@ -3657,12 +3664,18 @@ async function flushQueue(isManual = false) {
    SPA VIEW NAVIGATION
    ============================================================ */
 function switchView(view, silent) {
-  if (view === 'kitchen' && isKdsDisabled()) {
-    view = 'waiter';
+  const dashOff = isDashboardDisabled();
+  const kdsOff = isKdsDisabled();
+  const fallbackOp = dashOff ? 'counter' : 'waiter';
+  if (view === 'waiter' && dashOff) {
+    view = 'counter';
+  }
+  if (view === 'kitchen' && kdsOff) {
+    view = fallbackOp;
   }
   if (view === 'live-report' && !isManagerOrAdmin()) {
     toast('Access denied: Live Report is for Managers and Admins only.', 'danger');
-    view = 'waiter';
+    view = fallbackOp;
   }
   state.currentView = view;
   document.querySelectorAll('.spa-view').forEach(el => el.style.display = 'none');
@@ -4460,13 +4473,13 @@ function renderCounterView() {
   const visibleCounterTickets = state.orders.filter(o => !['COMPLETED', 'CANCELLED', 'VOIDED', 'SERVED'].includes(o.OrderStatus));
 
   if (!visibleCounterTickets.length) {
-    setHtml($('counterQueue'), '<div class="col-12"><div class="card card-pos p-5 text-center text-muted">No pending tickets at counter</div></div>');
+    setHtml($('counterQueue'), '<div class="col-12"><div class="card card-pos p-4 text-center text-muted">No pending tickets at counter</div></div>');
   } else if (isList) {
     setHtml($('counterQueue'), `
       <div class="col-12">
-        <div class="card card-pos p-3">
+        <div class="card card-pos p-2">
           <div class="table-responsive">
-            <table class="table table-hover align-middle mb-0">
+            <table class="table table-sm table-hover align-middle mb-0">
               <thead>
                 <tr>
                   <th>Order #</th>
@@ -4493,6 +4506,7 @@ function renderCounterView() {
                       ${o.PaymentStatus !== 'PAID' ? `<button class="btn btn-sm btn-success fw-bold me-1" onclick="openPayModal('${o.OrderID}')">Pay</button>` : ''}
                       <button class="btn btn-sm btn-outline-secondary me-1" onclick="openKitchenTicketModal('${o.OrderID}')" title="Print Kitchen Ticket"><i class="fa-solid fa-print"></i></button>
                       ${o.PaymentStatus === 'PAID' ? `<button class="btn btn-sm btn-outline-primary me-1" onclick="viewReceipt('${o.OrderID}')" title="Receipt"><i class="fa-solid fa-receipt"></i></button>` : ''}
+                      ${isDashboardDisabled() ? `<button class="btn btn-sm btn-outline-success me-1" onclick="markCounterTicketServed('${o.OrderID}')" title="Served"><i class="fa-solid fa-bell-concierge"></i></button>` : ''}
                       ${o.OrderStatus === 'PENDING_COUNTER' ? `<button class="btn btn-sm btn-outline-danger" onclick="rejectOrder('${o.OrderID}')">Reject</button>` : ''}
                     </td>
                   </tr>`).join('')}
@@ -4503,25 +4517,26 @@ function renderCounterView() {
       </div>`);
   } else {
     setHtml($('counterQueue'), visibleCounterTickets.map(o => `
-      <div class="col-md-6 col-lg-4">
-        <div class="card card-pos p-3 h-100 border-top border-4 ${o.OrderStatus === 'PENDING_COUNTER' ? 'border-warning' : 'border-primary'}">
-          <div class="d-flex justify-content-between mb-1">
-            <strong class="fs-5 text-primary">${escapeHtml(o.OrderNumber)}</strong>
+      <div class="col-sm-6 col-md-4 col-xl-3">
+        <div class="card card-pos p-2 h-100 border-top border-4 ${o.OrderStatus === 'PENDING_COUNTER' ? 'border-warning' : 'border-primary'}">
+          <div class="d-flex justify-content-between align-items-center mb-1">
+            <strong class="fs-6 text-primary">${escapeHtml(o.OrderNumber)}</strong>
             <span class="badge bg-dark">${escapeHtml(o.TableNumber || 'Takeout')}</span>
           </div>
-          <div class="small text-muted mb-2">Customer: <strong>${escapeHtml(o.CustomerName || 'Walk-In')}</strong> &bull; Server: ${escapeHtml(o.WaiterName || '—')}</div>
-          <div class="border-top border-bottom py-2 my-2 small flex-grow-1">
-            ${(o.items || []).map(i => `<div class="d-flex justify-content-between"><span>${formatOrderItemQtyLabel(i)} ${escapeHtml(i.ItemNameSnapshot || i.ItemName)}</span><span>${c}${(Number(i.UnitPriceSnapshot || i.UnitPrice || 0) * Number(i.Quantity || i.Qty || 1)).toFixed(2)}</span></div>`).join('')}
+          <div class="text-muted mb-1" style="font-size:0.75rem;"><strong>${escapeHtml(o.CustomerName || 'Walk-In')}</strong> &bull; ${escapeHtml(o.WaiterName || '—')}</div>
+          <div class="border-top border-bottom py-1 my-1 lh-sm flex-grow-1" style="font-size:0.78rem;">
+            ${(o.items || []).map(i => `<div class="d-flex justify-content-between gap-2"><span>${formatOrderItemQtyLabel(i)} ${escapeHtml(i.ItemNameSnapshot || i.ItemName)}</span><span class="text-nowrap">${c}${(Number(i.UnitPriceSnapshot || i.UnitPrice || 0) * Number(i.Quantity || i.Qty || 1)).toFixed(2)}</span></div>`).join('')}
           </div>
-          <div class="d-flex justify-content-between align-items-center mb-3">
+          <div class="d-flex justify-content-between align-items-center mb-2">
             <span class="badge ${o.PaymentStatus === 'PAID' ? 'bg-success' : 'bg-danger'}">${o.PaymentStatus}</span>
-            <strong class="fs-5 text-danger">${c}${Number(o.GrandTotal || o.Subtotal || 0).toFixed(2)}</strong>
+            <strong class="fs-6 text-danger">${c}${Number(o.GrandTotal || o.Subtotal || 0).toFixed(2)}</strong>
           </div>
-          <div class="d-flex gap-2">
-            ${o.PaymentStatus !== 'PAID' ? `<button class="btn btn-success flex-grow-1 fw-bold" onclick="openPayModal('${o.OrderID}')">Pay &amp; Confirm</button>` : ''}
-            <button class="btn btn-outline-secondary" onclick="openKitchenTicketModal('${o.OrderID}')" title="Print Kitchen Ticket"><i class="fa-solid fa-print"></i></button>
-            ${o.PaymentStatus === 'PAID' ? `<button class="btn btn-outline-primary" onclick="viewReceipt('${o.OrderID}')" title="Receipt"><i class="fa-solid fa-receipt"></i></button>` : ''}
-            ${o.OrderStatus === 'PENDING_COUNTER' ? `<button class="btn btn-outline-danger" onclick="rejectOrder('${o.OrderID}')">Reject</button>` : ''}
+          <div class="d-flex gap-1">
+            ${o.PaymentStatus !== 'PAID' ? `<button class="btn btn-sm btn-success flex-grow-1 fw-bold" onclick="openPayModal('${o.OrderID}')">Pay &amp; Confirm</button>` : ''}
+            <button class="btn btn-sm btn-outline-secondary" onclick="openKitchenTicketModal('${o.OrderID}')" title="Print Kitchen Ticket"><i class="fa-solid fa-print"></i></button>
+            ${o.PaymentStatus === 'PAID' ? `<button class="btn btn-sm btn-outline-primary" onclick="viewReceipt('${o.OrderID}')" title="Receipt"><i class="fa-solid fa-receipt"></i></button>` : ''}
+            ${isDashboardDisabled() ? `<button class="btn btn-sm btn-outline-success" onclick="markCounterTicketServed('${o.OrderID}')" title="Served"><i class="fa-solid fa-bell-concierge"></i></button>` : ''}
+            ${o.OrderStatus === 'PENDING_COUNTER' ? `<button class="btn btn-sm btn-outline-danger" onclick="rejectOrder('${o.OrderID}')">Reject</button>` : ''}
           </div>
         </div>
       </div>`).join(''));
@@ -4535,11 +4550,14 @@ function renderCounterOrderListTable() {
   if (!tbody) return;
   const c = curr();
   const q = ($('counterOrderSearch')?.value || '').trim().toLowerCase();
+  const payFilter = $('counterOrderPaymentFilter')?.value || 'ALL';
   const canEditRefund = isManagerOrAdmin();
 
   const list = state.orders
     .filter(o => !['COMPLETED', 'CANCELLED', 'VOIDED'].includes(o.OrderStatus))
     .filter(o => {
+      if (payFilter === 'PAID' && o.PaymentStatus !== 'PAID') return false;
+      if (payFilter === 'UNPAID' && o.PaymentStatus === 'PAID') return false;
       if (!q) return true;
       return String(o.OrderNumber || '').toLowerCase().includes(q)
         || String(o.TableNumber || '').toLowerCase().includes(q)
@@ -4552,25 +4570,94 @@ function renderCounterOrderListTable() {
     $('counterOrderListCount').textContent = `${list.length} order${list.length === 1 ? '' : 's'}`;
   }
 
-  setHtml(tbody, list.length ? list.map(o => {
-    const itemsList = (o.items || []).map(i => `${formatOrderItemQtyLabel(i)} ${escapeHtml(i.ItemNameSnapshot || i.ItemName)}`).join(', ');
-    return `
+  setHtml(tbody, list.length ? list.map(o => `
       <tr>
         <td><strong>${escapeHtml(o.OrderNumber)}</strong></td>
-        <td><span class="badge bg-dark">${escapeHtml(o.TableNumber || 'Takeout')}</span></td>
         <td><strong>${escapeHtml(o.CustomerName || 'Walk-In')}</strong></td>
-        <td>${escapeHtml(o.WaiterName || '—')}</td>
-        <td class="small">${itemsList || '<span class="text-muted">No items</span>'}</td>
-        <td><strong class="text-danger">${c}${Number(o.GrandTotal || o.Subtotal || 0).toFixed(2)}</strong></td>
+        <td class="small text-muted text-nowrap">${formatOrderDateTime(o.CreatedAt)}</td>
         <td><span class="badge bg-info text-dark">${escapeHtml(o.OrderStatus)}</span></td>
         <td><span class="badge ${o.PaymentStatus === 'PAID' ? 'bg-success' : 'bg-danger'}">${escapeHtml(o.PaymentStatus)}</span></td>
         <td class="text-end text-nowrap">
+          <button class="btn btn-sm btn-outline-info me-1" onclick="viewCounterOrderDetails('${o.OrderID}')" title="View Order Details"><i class="fa-solid fa-eye"></i></button>
           ${o.PaymentStatus !== 'PAID' ? `<button class="btn btn-sm btn-success fw-bold me-1" onclick="openPayModal('${o.OrderID}')">Pay</button>` : ''}
           ${o.PaymentStatus === 'PAID' ? `<button class="btn btn-sm btn-outline-primary me-1" onclick="viewReceipt('${o.OrderID}')" title="Receipt"><i class="fa-solid fa-receipt"></i></button>` : ''}
           ${canEditRefund ? `<button class="btn btn-sm btn-warning fw-bold" onclick="openCounterEditOrderModal('${o.OrderID}')" title="Edit / Refund Items (Manager & Admin)"><i class="fa-solid fa-pen-to-square me-1"></i>Edit / Refund</button>` : ''}
         </td>
+      </tr>`).join('') : '<tr><td colspan="6" class="text-center text-muted py-3">No matching orders found</td></tr>');
+}
+
+async function markCounterTicketServed(orderId) {
+  const o = state.orders.find(x => x.OrderID === orderId);
+  if (!o) return;
+  await transitionOrder(orderId, 'SERVE');
+  toast(`Order ${o.OrderNumber} marked as SERVED.`, 'success');
+}
+
+function viewCounterOrderDetails(orderId) {
+  const o = state.orders.find(x => x.OrderID === orderId);
+  if (!o) return;
+  const c = curr();
+  const branchObj = state.branches.find(b => b.BranchID === o.BranchID);
+  const branchName = branchObj ? branchObj.BranchName : (state.settings.RESTAURANT_NAME || 'Branch');
+  const items = o.items || [];
+  const itemsHtml = items.length ? items.map(it => {
+    const qty = Number(it.Quantity || it.Qty || 1);
+    const up = Number(it.UnitPriceSnapshot || it.UnitPrice || 0);
+    const lineTotal = up * qty;
+    return `
+      <tr>
+        <td>
+          <div class="fw-semibold">${escapeHtml(it.ItemNameSnapshot || it.ItemName)}</div>
+          ${it.Notes ? `<div class="text-muted" style="font-size:0.75rem;">Note: ${escapeHtml(it.Notes)}</div>` : ''}
+        </td>
+        <td class="text-center">${formatOrderItemQtyLabel(it)}</td>
+        <td class="text-end">${c}${up.toFixed(2)}</td>
+        <td class="text-end fw-semibold">${c}${lineTotal.toFixed(2)}</td>
       </tr>`;
-  }).join('') : '<tr><td colspan="9" class="text-center text-muted py-3">No matching orders found</td></tr>');
+  }).join('') : '<tr><td colspan="4" class="text-center text-muted py-2">No items</td></tr>';
+
+  const sub = Number(o.Subtotal || 0);
+  const disc = Number(o.DiscountAmount || 0);
+  const tax = Number(o.TaxAmount || 0);
+  const srv = Number(o.ServiceChargeAmount || 0);
+  const total = Number(o.GrandTotal || sub || 0);
+
+  $('counterOrderDetailsTitle').textContent = `Order ${o.OrderNumber || ''}`;
+  setHtml($('counterOrderDetailsBody'), `
+    <div class="row g-2 small mb-3">
+      <div class="col-6"><strong>Order #:</strong> ${escapeHtml(o.OrderNumber || '—')}</div>
+      <div class="col-6"><strong>Table / Type:</strong> <span class="badge bg-dark">${escapeHtml(o.TableNumber || 'Takeout')}</span></div>
+      <div class="col-6"><strong>Customer:</strong> ${escapeHtml(o.CustomerName || 'Walk-In')}</div>
+      <div class="col-6"><strong>Server:</strong> ${escapeHtml(o.WaiterName || '—')}</div>
+      <div class="col-6"><strong>Order Status:</strong> <span class="badge bg-info text-dark">${escapeHtml(o.OrderStatus || '—')}</span></div>
+      <div class="col-6"><strong>Payment:</strong> <span class="badge ${o.PaymentStatus === 'PAID' ? 'bg-success' : 'bg-danger'}">${escapeHtml(o.PaymentStatus || 'UNPAID')}</span>${o.PaymentMethod ? ` (${escapeHtml(o.PaymentMethod)})` : ''}</div>
+      <div class="col-6"><strong>Branch:</strong> ${escapeHtml(branchName)}</div>
+      <div class="col-6"><strong>Time:</strong> ${formatOrderDateTime(o.CreatedAt)}</div>
+      ${o.Notes ? `<div class="col-12"><strong>Notes:</strong> ${escapeHtml(o.Notes)}</div>` : ''}
+    </div>
+    <div class="table-responsive border rounded mb-3">
+      <table class="table table-sm mb-0 small align-middle">
+        <thead class="table-light">
+          <tr>
+            <th>Item</th>
+            <th class="text-center">Qty</th>
+            <th class="text-end">Price</th>
+            <th class="text-end">Total</th>
+          </tr>
+        </thead>
+        <tbody>${itemsHtml}</tbody>
+      </table>
+    </div>
+    <div class="border-top pt-2 small">
+      <div class="d-flex justify-content-between"><span>Subtotal</span><span>${c}${sub.toFixed(2)}</span></div>
+      ${disc > 0 ? `<div class="d-flex justify-content-between text-success"><span>Discount${o.IsSeniorPwd ? ' (Senior/PWD)' : ''}</span><span>-${c}${disc.toFixed(2)}</span></div>` : ''}
+      ${tax > 0 ? `<div class="d-flex justify-content-between"><span>Tax / VAT</span><span>${c}${tax.toFixed(2)}</span></div>` : ''}
+      ${srv > 0 ? `<div class="d-flex justify-content-between"><span>Service Charge</span><span>${c}${srv.toFixed(2)}</span></div>` : ''}
+      <div class="d-flex justify-content-between fw-bold fs-6 border-top mt-1 pt-1 text-danger">
+        <span>Grand Total</span><span>${c}${total.toFixed(2)}</span>
+      </div>
+    </div>`);
+  bootstrap.Modal.getOrCreateInstance($('counterOrderDetailsModal')).show();
 }
 
 function openCounterEditOrderModal(orderId) {
@@ -4811,6 +4898,7 @@ function isTaxEnabled() { return state.settings.ENABLE_TAX !== 'false'; }
 function isServiceChargeEnabled() { return state.settings.ENABLE_SERVICE_CHARGE !== 'false'; }
 function isVatInclusive() { return state.settings.VAT_INCLUSIVE !== 'false'; }
 function isKdsDisabled() { return state.settings.DISABLE_KDS === 'true'; }
+function isDashboardDisabled() { return state.settings.DISABLE_DASHBOARD === 'true'; }
 function isManualClosePos() { return state.settings.MANUAL_CLOSE_POS !== 'false'; }
 
 function onToggleManualClosePos(cb) {
@@ -4829,6 +4917,16 @@ async function onToggleDisableKds(cb) {
     return;
   }
   toast(`Disable Kitchen Display System authorized by ${approver.FullName}. Click Save Settings to apply.`, 'info');
+}
+
+async function onToggleDisableDashboard(cb) {
+  if (!cb.checked) return;
+  const approver = await verifyManagerOrAdminPin('Disable Dashboard');
+  if (!approver) {
+    cb.checked = false;
+    return;
+  }
+  toast(`Disable Dashboard authorized by ${approver.FullName}. Click Save Settings to apply.`, 'info');
 }
 
 function computeTotals(sub, isSeniorPwd = false, manualDiscPct = 0) {
@@ -5830,6 +5928,7 @@ function populateAdminForms() {
   $('cfgCurrency').value = s.CURRENCY_SYMBOL || '₱';
   $('cfgTimezone').value = s.TIMEZONE || 'Asia/Manila';
   if ($('cfgDisableKds')) $('cfgDisableKds').checked = isKdsDisabled();
+  if ($('cfgDisableDashboard')) $('cfgDisableDashboard').checked = isDashboardDisabled();
   if ($('cfgManualClosePos')) {
     $('cfgManualClosePos').checked = isManualClosePos();
     onToggleManualClosePos($('cfgManualClosePos'));
@@ -6363,6 +6462,7 @@ async function saveSettings(e) {
     CURRENCY_SYMBOL: $('cfgCurrency').value.trim(),
     TIMEZONE: $('cfgTimezone').value.trim(),
     DISABLE_KDS: $('cfgDisableKds')?.checked ? 'true' : 'false',
+    DISABLE_DASHBOARD: $('cfgDisableDashboard')?.checked ? 'true' : 'false',
     MANUAL_CLOSE_POS: $('cfgManualClosePos')?.checked ? 'true' : 'false',
     RECEIPT_FOOTER: $('cfgReceiptFooter').value.trim(),
     SENIOR_PWD_DISCOUNT_PERCENT: String(seniorPct),
