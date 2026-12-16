@@ -199,7 +199,12 @@
                 <small class="text-muted">View all active/recent branch orders. Managers &amp; Admins can edit orders or refund unserved/unavailable items (requires Manager/Admin PIN).</small>
               </div>
               <div class="d-flex flex-wrap align-items-center gap-2">
-                <div class="input-group input-group-sm" style="width: 210px;">
+                <select class="form-select form-select-sm" id="counterOrderPaymentFilter" onchange="renderCounterOrderListTable()" style="width: auto;">
+                  <option value="ALL">All Payments</option>
+                  <option value="PAID">Paid</option>
+                  <option value="UNPAID">Unpaid</option>
+                </select>
+                <div class="input-group input-group-sm" style="width: 200px;">
                   <span class="input-group-text"><i class="fa-solid fa-magnifying-glass"></i></span>
                   <input type="text" class="form-control" id="counterOrderSearch" placeholder="Filter Order #…" oninput="renderCounterOrderListTable()">
                 </div>
@@ -207,15 +212,12 @@
               </div>
             </div>
             <div class="table-responsive">
-              <table class="table table-hover align-middle mb-0">
+              <table class="table table-sm table-hover align-middle mb-0">
                 <thead>
                   <tr>
                     <th>Order #</th>
-                    <th>Table</th>
                     <th>Customer</th>
-                    <th>Server</th>
-                    <th>Items</th>
-                    <th>Total</th>
+                    <th>Date / Time</th>
                     <th>Order Status</th>
                     <th>Payment</th>
                     <th class="text-end">Action</th>
@@ -305,6 +307,10 @@
                       <div class="form-check form-switch mt-2">
                         <input class="form-check-input" type="checkbox" id="cfgDisableKds" onclick="onToggleDisableKds(this)">
                         <label class="form-check-label small fw-semibold" for="cfgDisableKds">Disable Kitchen Display System</label>
+                      </div>
+                      <div class="form-check form-switch mt-2">
+                        <input class="form-check-input" type="checkbox" id="cfgDisableDashboard" onclick="onToggleDisableDashboard(this)">
+                        <label class="form-check-label small fw-semibold" for="cfgDisableDashboard">Disable Dashboard</label>
                       </div>
                     </div>
                     <div class="col-md-4">
@@ -1743,6 +1749,22 @@
           <button type="button" class="btn btn-warning fw-bold flex-grow-1" onclick="saveDbConfig()">Save Connection</button>
           <button type="button" class="btn btn-outline-danger" onclick="clearDbConfig()">Clear</button>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- COUNTER ORDER DETAILS MODAL -->
+<div class="modal fade" id="counterOrderDetailsModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered modal-dialog-scrollable">
+    <div class="modal-content shadow-lg">
+      <div class="modal-header bg-dark text-white py-2">
+        <h6 class="modal-title fw-bold mb-0"><i class="fa-solid fa-eye text-info me-2"></i><span id="counterOrderDetailsTitle">Order Details</span></h6>
+        <button type="button" class="pos-close-btn" data-bs-dismiss="modal" aria-label="Close"><i class="fa-solid fa-xmark"></i></button>
+      </div>
+      <div class="modal-body" id="counterOrderDetailsBody"></div>
+      <div class="modal-footer py-2">
+        <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Close</button>
       </div>
     </div>
   </div>
